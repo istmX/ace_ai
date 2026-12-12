@@ -61,7 +61,10 @@ function formatTimer(seconds: number): string {
 export function LiveInterviewRoom() {
   const router = useRouter()
   const queryClient = useQueryClient()
-  const setup = usePracticeStore((s) => s.setup)
+  const activeSession = usePracticeStore((s) => s.activeSession)
+  const setupFallback = usePracticeStore((s) => s.setup)
+  const clearSession = usePracticeStore((s) => s.clearSession)
+  const setup = activeSession ?? setupFallback
   const {
     videoRef,
     cameraEnabled,
@@ -398,6 +401,7 @@ export function LiveInterviewRoom() {
         creditsCharged: data.creditsCharged,
         creditsBalance: data.creditsBalance,
       })
+      clearSession()
 
       void queryClient.invalidateQueries({ queryKey: ['interviews'] })
       void queryClient.invalidateQueries({ queryKey: ['dashboard-insights'] })
@@ -431,9 +435,9 @@ export function LiveInterviewRoom() {
 
   return (
     <div className="mx-auto grid w-full max-w-7xl grid-cols-1 gap-5 lg:grid-cols-12">
-      {/* Unified Light-Gray Interview Stage */}
+    
       <section className="relative flex min-h-[580px] flex-col justify-between overflow-hidden rounded-3xl border border-neutral-200 bg-neutral-100 p-4 sm:p-6 lg:col-span-8">
-        {/* Top Minimal Status Bar */}
+   
         <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-neutral-200 bg-white/90 px-4 py-2.5 backdrop-blur-md">
           <div className="flex items-center gap-2.5 font-mono text-xs tabular-nums text-neutral-800">
             <span

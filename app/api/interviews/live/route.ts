@@ -1,6 +1,6 @@
 import { auth } from '@clerk/nextjs/server'
 import { AIMessage, HumanMessage, SystemMessage } from '@langchain/core/messages'
-import { createChatModel } from '@/agent/llm'
+import { streamChatWithFallback } from '@/agent/llm'
 import {
   INTERVIEW_QUESTION_HINGLISH_SYSTEM_PROMPT,
   INTERVIEW_QUESTION_SYSTEM_PROMPT,
@@ -173,22 +173,23 @@ export async function POST(request: Request) {
         ? INTERVIEW_QUESTION_HINGLISH_SYSTEM_PROMPT
         : INTERVIEW_QUESTION_SYSTEM_PROMPT
 
-    const model = createChatModel({ temperature: 0.35 })
-    // Keep static systemPrompt first for prefix prompt caching
-    const stream = await model.stream([
-      new SystemMessage(systemPrompt),
-      new SystemMessage(dynamicContext),
-      ...historyMessages,
-      new HumanMessage(message),
-    ])
+    // Keep static systemPrompt first for prefix prompt caching, and pass dynamic context as a HumanMessage
+    // so both Groq and Gemini receive the full context with valid message alternation.
+    const tokenStream = streamChatWithFallback(
+      [
+        new SystemMessage(systemPrompt),
+        new HumanMessage(`[Session & Resume Context]\n${dynamicContext}`),
+        ...historyMessages,
+        new HumanMessage(message),
+      ],
+      { temperature: 0.35 },
+    )
 
     const encoder = new TextEncoder()
     const readable = new ReadableStream<Uint8Array>({
       async start(controller) {
         try {
-          for await (const chunk of stream) {
-            const text =
-              typeof chunk.content === 'string' ? chunk.content : ''
+          for await (const text of tokenStream) {
             if (text) {
               controller.enqueue(encoder.encode(text))
             }

@@ -20,21 +20,31 @@ export type PersistedInterviewSetup = {
 
 type PracticeState = {
   setup: PersistedInterviewSetup | null
+  activeSession: PersistedInterviewSetup | null
   setSetup: (setup: PersistedInterviewSetup | null) => void
   patchSetup: (patch: Partial<PersistedInterviewSetup>) => void
   clearSetup: () => void
+  startSession: () => void
+  clearSession: () => void
 }
 
 export const usePracticeStore = create<PracticeState>()(
   persist(
     (set) => ({
       setup: null,
+      activeSession: null,
       setSetup: (setup) => set({ setup }),
       patchSetup: (patch) =>
         set((state) => ({
           setup: state.setup ? { ...state.setup, ...patch } : null,
         })),
       clearSetup: () => set({ setup: null }),
+      startSession: () =>
+        set((state) => ({
+          activeSession: state.setup,
+          setup: null,
+        })),
+      clearSession: () => set({ activeSession: null }),
     }),
     {
       name: 'ace-practice-state',

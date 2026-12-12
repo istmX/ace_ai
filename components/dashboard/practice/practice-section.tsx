@@ -21,6 +21,7 @@ export function PracticeSection() {
   const setup = usePracticeStore((s) => s.setup)
   const setSetup = usePracticeStore((s) => s.setSetup)
   const clearSetup = usePracticeStore((s) => s.clearSetup)
+  const startSession = usePracticeStore((s) => s.startSession)
   const resumes = useResumes()
 
   const matchedResume = setup?.resumeId
@@ -46,23 +47,37 @@ export function PracticeSection() {
                 {setup.language === 'hinglish' ? 'Hinglish' : 'English'}
                 {setup.jobDescription ? ' · JD attached' : ''}
               </div>
-              <span className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-brand">
-                {setup.isProcessingInBackground ? (
-                  <>
-                    <IconLoader2 aria-hidden="true" className="size-3.5 animate-spin" />
-                    Processing resume...
-                  </>
-                ) : (
-                  'Ready (100 credits)'
-                )}
-              </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-brand">
+                  {setup.isProcessingInBackground ? (
+                    <>
+                      <IconLoader2 aria-hidden="true" className="size-3.5 animate-spin" />
+                      Processing resume...
+                    </>
+                  ) : (
+                    'Ready (100 credits)'
+                  )}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleUploadAnother}
+                >
+                  <IconPlus aria-hidden="true" className="size-3.5" data-icon="inline-start" />
+                  New interview
+                </Button>
+              </div>
             </div>
             <ExtractedResumeView
               file={new File([], setup.resumeName, { type: 'application/pdf' })}
               fileSize={resolvedFileSize}
               extracted={setup.extracted}
               onUploadAnother={handleUploadAnother}
-              onStartInterview={() => router.push('/dashboard/interview')}
+              onStartInterview={() => {
+                startSession()
+                router.push('/dashboard/interview')
+              }}
             />
           </div>
         ) : (

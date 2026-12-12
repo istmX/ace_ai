@@ -1,7 +1,8 @@
 import { auth } from '@clerk/nextjs/server'
+import { HumanMessage, SystemMessage } from '@langchain/core/messages'
 import { z } from 'zod'
 import { InterviewStatus, InterviewType, Speaker } from '@/src/generated/prisma/client'
-import { createStructuredModel } from '@/agent/llm'
+import { invokeStructuredWithFallback } from '@/agent/llm'
 import { INTERVIEW_REPORT_SYSTEM_PROMPT } from '@/agent/prompts'
 import { DEFAULT_QUESTION_COUNT, INTERVIEW_SESSION_CREDIT_COST } from '@/lib/constants'
 import { consumeUserCredits } from '@/lib/credits'
@@ -104,23 +105,24 @@ export async function POST(request: Request) {
         .map((t) => `${t.speaker}: ${t.text}`)
         .join('\n')
 
-      const reporter = createStructuredModel(reportSchema, { temperature: 0 })
-      const rawReport = await reporter.invoke([
-        { role: 'system', content: INTERVIEW_REPORT_SYSTEM_PROMPT },
-        {
-          role: 'user',
-          content: [
-            `Target Role: ${targetRole}`,
-            `Interview Type: ${body?.interviewType ?? 'Technical'}`,
-            body?.jobDescription ? `Job Description: ${body.jobDescription.slice(0, 800)}` : '',
-            `Duration: ${Math.round((body?.durationSeconds ?? 0) / 60)} min`,
-            `Transcript:\n${transcriptText}`,
-          ]
-            .filter(Boolean)
-            .join('\n\n'),
-        },
-      ])
-      report = reportSchema.parse(rawReport)
+      report = await invokeStructuredWithFallback(
+        reportSchema,
+        [
+          new SystemMessage(INTERVIEW_REPORT_SYSTEM_PROMPT),
+          new HumanMessage(
+            [
+              `Target Role: ${targetRole}`,
+              `Interview Type: ${body?.interviewType ?? 'Technical'}`,
+              body?.jobDescription ? `Job Description: ${body.jobDescription.slice(0, 800)}` : '',
+              `Duration: ${Math.round((body?.durationSeconds ?? 0) / 60)} min`,
+              `Transcript:\n${transcriptText}`,
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
+          ),
+        ],
+        { temperature: 0 },
+      )
     }
 
     const clampedScore = Math.max(0, Math.min(100, Math.round(report.overallScore)))
