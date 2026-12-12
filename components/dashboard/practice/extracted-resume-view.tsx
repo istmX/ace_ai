@@ -10,6 +10,7 @@ import {
   IconTool,
 } from '@tabler/icons-react'
 import { DotGridBackdrop } from '@/components/dashboard/practice/dot-grid-backdrop'
+import { SkillBadge } from '@/components/dashboard/practice/skill-badge'
 import { Button } from '@/components/ui/button'
 import { InlineIcon } from '@/components/ui/inline-icon'
 
@@ -78,12 +79,7 @@ export function ExtractedResumeView({
       content: (
         <div className="mt-4 flex flex-wrap gap-2">
           {skills.map((skill) => (
-            <span
-              key={skill}
-              className="rounded-full border border-neutral-200 bg-neutral-50 px-3 py-1 font-mono text-xs text-neutral-800"
-            >
-              {skill}
-            </span>
+            <SkillBadge key={skill} skill={skill} />
           ))}
         </div>
       ),

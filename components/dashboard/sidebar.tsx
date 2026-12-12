@@ -40,7 +40,7 @@ const sections = [
   { id: 'resumes', label: 'My resumes', icon: IconFileText, color: 'var(--brand-primary)' },
   { id: 'interviews', label: 'My interviews', icon: IconTimeline, color: 'var(--status-info)' },
   { id: 'progress', label: 'Progress', icon: IconChartBar, color: 'var(--status-success)' },
-  { id: 'questions', label: 'Question library', icon: IconMessageQuestion, color: 'var(--status-warning)' },
+  { id: 'transcriptions', label: 'Transcriptions', icon: IconMessageQuestion, color: 'var(--status-warning)' },
 ]
 
 export default function DashboardSidebar() {
