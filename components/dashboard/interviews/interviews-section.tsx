@@ -108,54 +108,70 @@ export function InterviewsSection() {
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -6, scale: 0.98 }}
                     transition={{ duration: 0.2, ease: EASE_OUT }}
-                    className="flex flex-col justify-between gap-4 rounded-3xl border border-neutral-200 bg-white p-5 sm:flex-row sm:items-center sm:p-6"
+                    className="flex flex-col gap-4 rounded-3xl border border-neutral-200 bg-white p-5 sm:p-6"
                   >
-                    <div className="flex items-start gap-3.5">
-                      <InlineIcon color="var(--status-info)" className="mx-0 size-10 shrink-0 rounded-xl">
-                        <IconTimeline aria-hidden="true" className="size-5" />
-                      </InlineIcon>
-                      <div className="min-w-0">
-                        <h2 className="font-display text-lg font-semibold text-neutral-900">
-                          {item.targetRole || 'Practice Interview'}
-                        </h2>
-                        <p className="mt-1 flex flex-wrap items-center gap-2 font-mono text-xs text-neutral-600">
-                          <span>{item.type.replace(/_/g, ' ')}</span>
-                          <span>·</span>
-                          <span>{item.totalQuestions} questions</span>
-                          <span>·</span>
-                          <span className="inline-flex items-center gap-1">
-                            <IconClock aria-hidden="true" className="size-3.5" />
-                            {new Date(item.createdAt).toLocaleDateString()}
-                          </span>
-                        </p>
+                    <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                      <div className="flex items-start gap-3.5">
+                        <InlineIcon color="var(--status-info)" className="mx-0 size-10 shrink-0 rounded-xl">
+                          <IconTimeline aria-hidden="true" className="size-5" />
+                        </InlineIcon>
+                        <div className="min-w-0">
+                          <h2 className="font-display text-lg font-semibold text-neutral-900">
+                            {item.targetRole || 'Practice Interview'}
+                          </h2>
+                          <p className="mt-1 flex flex-wrap items-center gap-2 font-mono text-xs text-neutral-600">
+                            <span>{item.type.replace(/_/g, ' ')}</span>
+                            <span>·</span>
+                            <span>{item.totalQuestions} questions</span>
+                            <span>·</span>
+                            <span className="inline-flex items-center gap-1">
+                              <IconClock aria-hidden="true" className="size-3.5" />
+                              {new Date(item.createdAt).toLocaleDateString()}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3">
+                        <div className="rounded-2xl border border-neutral-200 bg-neutral-50 px-3.5 py-2 text-center">
+                          <p className="font-mono text-[10px] text-neutral-500">Correct</p>
+                          <p className="font-display text-sm font-semibold tabular-nums text-neutral-900">
+                            {item.correctAnswersCount}/{item.totalQuestions}
+                          </p>
+                        </div>
+
+                        <div className="rounded-2xl border border-neutral-200 bg-neutral-50 px-3.5 py-2 text-center">
+                          <p className="font-mono text-[10px] text-neutral-500">Score</p>
+                          <p className="font-display text-sm font-semibold tabular-nums text-neutral-900">
+                            {item.overallScore !== null ? `${item.overallScore}/100` : '—'}
+                          </p>
+                        </div>
+
+                        <span
+                          className={`rounded-full px-3 py-1 font-mono text-xs font-medium ${
+                            item.status === 'COMPLETED'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-amber-50 text-amber-700'
+                          }`}
+                        >
+                          {item.status.replace(/_/g, ' ')}
+                        </span>
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-3">
-                      <div className="rounded-2xl border border-neutral-200 bg-neutral-50 px-3.5 py-2 text-center">
-                        <p className="font-mono text-[10px] text-neutral-500">Correct</p>
-                        <p className="font-display text-sm font-semibold tabular-nums text-neutral-900">
-                          {item.correctAnswersCount}/{item.totalQuestions}
+                    {item.strongestAnswer && (
+                      <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/50 px-4 py-3 font-mono text-xs">
+                        <p className="font-semibold text-emerald-800">
+                          Strongest answer
+                        </p>
+                        <p className="mt-1 text-neutral-800">
+                          “{item.strongestAnswer.excerpt}”
+                        </p>
+                        <p className="mt-1 text-[11px] text-emerald-700">
+                          {item.strongestAnswer.feedback}
                         </p>
                       </div>
-
-                      <div className="rounded-2xl border border-neutral-200 bg-neutral-50 px-3.5 py-2 text-center">
-                        <p className="font-mono text-[10px] text-neutral-500">Score</p>
-                        <p className="font-display text-sm font-semibold tabular-nums text-neutral-900">
-                          {item.overallScore !== null ? `${item.overallScore}/100` : '—'}
-                        </p>
-                      </div>
-
-                      <span
-                        className={`rounded-full px-3 py-1 font-mono text-xs font-medium ${
-                          item.status === 'COMPLETED'
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-amber-50 text-amber-700'
-                        }`}
-                      >
-                        {item.status.replace(/_/g, ' ')}
-                      </span>
-                    </div>
+                    )}
                   </motion.article>
                 ))}
               </AnimatePresence>

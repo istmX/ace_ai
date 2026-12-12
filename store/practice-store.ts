@@ -5,6 +5,7 @@ import type { ExtractedResumeData } from '@/components/dashboard/practice/extrac
 export type PersistedInterviewSetup = {
   resumeId: string | null
   resumeName: string
+  fileSize: number | null
   interviewType: string
   targetRole: string
   jobDescription: string

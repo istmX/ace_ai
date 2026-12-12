@@ -36,6 +36,7 @@ export type ExtractedResumeData = {
 
 type ExtractedResumeViewProps = {
   file: File
+  fileSize?: number | null
   extracted?: ExtractedResumeData | null
   onUploadAnother: () => void
   onStartInterview?: () => void
@@ -57,6 +58,7 @@ function formatFileSize(bytes: number): string {
 
 export function ExtractedResumeView({
   file,
+  fileSize,
   extracted = null,
   onUploadAnother,
   onStartInterview,
@@ -183,7 +185,7 @@ export function ExtractedResumeView({
                 {file.name}
               </h2>
               <p className="mt-1 font-mono text-sm text-neutral-700">
-                {formatFileSize(file.size)} ·{' '}
+                {formatFileSize(fileSize ?? file.size)} ·{' '}
                 {extracted
                   ? 'Resume parsed and chunked for interview questions'
                   : 'PDF uploaded'}

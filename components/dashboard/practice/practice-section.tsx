@@ -47,6 +47,7 @@ export function PracticeSection() {
             </div>
             <ExtractedResumeView
               file={new File([], setup.resumeName, { type: 'application/pdf' })}
+              fileSize={setup.fileSize}
               extracted={setup.extracted}
               onUploadAnother={handleUploadAnother}
             />

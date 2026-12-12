@@ -2,9 +2,8 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { useId } from 'react'
 import { UserAvatar, useClerk, useUser } from '@clerk/nextjs'
-import { AnimatePresence, motion, MotionConfig } from 'motion/react'
+import { AnimatePresence, LayoutGroup, motion, MotionConfig } from 'motion/react'
 import {
   IconChartBar,
   IconFileText,
@@ -51,7 +50,6 @@ export default function DashboardSidebar() {
   const dbUser = useUserStore((s) => s.user)
   const clearUser = useUserStore((s) => s.clearUser)
   const clearResumes = useResumeStore((s) => s.clearResumes)
-  const activeIndicatorId = useId()
   const expanded = isMobile ? openMobile : state === 'expanded'
   const activeSection = pathname === '/dashboard'
     ? 'overview'
@@ -62,6 +60,7 @@ export default function DashboardSidebar() {
 
   return (
     <MotionConfig reducedMotion="user">
+      <LayoutGroup id="dashboard-sidebar">
       <Sidebar collapsible="icon">
         <SidebarHeader className="overflow-hidden">
           <button
@@ -70,7 +69,7 @@ export default function DashboardSidebar() {
             aria-expanded={expanded}
             title={expanded ? 'Collapse sidebar' : 'Expand sidebar'}
             onClick={toggleSidebar}
-            className="flex h-12 w-full min-w-0 items-center gap-3 overflow-hidden rounded-xl px-2 text-left transition-colors hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-focus group-data-[collapsible=icon]:h-8 group-data-[collapsible=icon]:w-8 group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:px-0"
+            className="flex h-12 w-full min-w-0 items-center gap-3 overflow-hidden rounded-xl px-2 text-left transition-colors hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-focus group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:h-8 group-data-[collapsible=icon]:w-8 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:px-0"
           >
             <motion.span
               animate={{ scale: expanded ? 1 : 0.94 }}
@@ -125,15 +124,15 @@ export default function DashboardSidebar() {
                           isActive={activeSection === section.id}
                           tooltip={section.label}
                           size="lg"
-                          className={`relative data-active:bg-transparent ${
+                          className={`relative data-active:bg-transparent group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:px-0 ${
                             activeSection === section.id ? 'text-white hover:text-white' : ''
                           }`}
                         >
                           {activeSection === section.id && (
                             <motion.span
-                              layoutId={`dashboard-sidebar-active-${activeIndicatorId}`}
+                              layoutId="dashboard-sidebar-active"
                               aria-hidden="true"
-                              transition={{ type: 'spring', stiffness: 480, damping: 38 }}
+                              transition={{ type: 'spring', stiffness: 460, damping: 36 }}
                               className="absolute inset-0 rounded-xl border border-[color:color-mix(in_oklab,var(--brand-primary)_78%,black)] bg-[linear-gradient(to_bottom,color-mix(in_oklab,var(--brand-primary)_86%,white),var(--brand-primary))] shadow-[inset_0_0_0_1.5px_var(--effect-white-24),inset_0_3px_0_var(--effect-white-10)]"
                             />
                           )}
@@ -229,14 +228,14 @@ export default function DashboardSidebar() {
                 isActive={activeSection === 'profile'}
                 tooltip="Account"
                 size="lg"
-                className="relative border border-brand/20 bg-brand/10 hover:bg-brand/15 data-active:bg-transparent"
+                className="relative border border-brand/20 bg-brand/10 hover:bg-brand/15 data-active:bg-transparent group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:px-0"
               >
                 {activeSection === 'profile' && (
                   <motion.span
-                    layoutId={`dashboard-sidebar-active-${activeIndicatorId}`}
+                    layoutId="dashboard-sidebar-active"
                     aria-hidden="true"
-                    transition={{ type: 'spring', stiffness: 480, damping: 38 }}
-                    className="absolute inset-0 rounded-xl bg-sidebar-accent"
+                    transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                    className="absolute inset-0 rounded-xl border border-[color:color-mix(in_oklab,var(--brand-primary)_78%,black)] bg-[linear-gradient(to_bottom,color-mix(in_oklab,var(--brand-primary)_86%,white),var(--brand-primary))] shadow-[inset_0_0_0_1.5px_var(--effect-white-24),inset_0_3px_0_var(--effect-white-10)]"
                   />
                 )}
                 <span
@@ -286,6 +285,7 @@ export default function DashboardSidebar() {
           </SidebarMenu>
         </SidebarFooter>
       </Sidebar>
+      </LayoutGroup>
     </MotionConfig>
   )
 }

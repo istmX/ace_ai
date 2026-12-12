@@ -17,6 +17,7 @@ const evaluationSchema = z.object({
   needsFollowUp: z.boolean(),
   followUpAngle: z.string(),
   expectedAnswer: z.string(),
+  strongPoint: z.string(),
   feedback: z.string(),
 })
 

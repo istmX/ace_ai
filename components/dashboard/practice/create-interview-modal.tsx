@@ -117,6 +117,7 @@ export function CreateInterviewModal({
         setBgProcessing(false)
         patchSetup({
           resumeId: event.resume.id,
+          fileSize: event.resume.fileSize ?? null,
           extracted: event.resume.structuredJson ?? null,
           isProcessingInBackground: false,
         })
@@ -160,6 +161,10 @@ export function CreateInterviewModal({
     onCreated({
       resumeId: activeResumeId,
       resumeName: activeResumeName || 'Resume.pdf',
+      fileSize:
+        resumeMode === 'upload'
+          ? (selectedFile?.size ?? null)
+          : (selectedSavedResume?.fileSize ?? null),
       interviewType,
       targetRole: targetRole.trim() || 'Software Engineer',
       jobDescription: jobDescription.trim(),
@@ -201,7 +206,7 @@ export function CreateInterviewModal({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 6 }}
             transition={{ duration: 0.22, ease: EASE_OUT }}
-            className={`relative z-10 max-h-[90vh] w-full overflow-y-auto overscroll-contain rounded-3xl border border-neutral-200 bg-white p-6 shadow-xl transition-[max-width] duration-200 sm:p-8 ${
+            className={`relative z-10 max-h-[90vh] w-full overflow-y-auto overscroll-contain rounded-3xl border border-neutral-200 bg-white p-6 shadow-xl transition-[max-width] duration-200 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:p-8 ${
               step === 3 ? 'max-w-4xl' : 'max-w-2xl'
             }`}
           >
@@ -260,24 +265,38 @@ export function CreateInterviewModal({
                     <button
                       type="button"
                       onClick={() => setResumeMode('upload')}
-                      className={`cursor-pointer rounded-lg px-3 py-1.5 font-mono text-xs font-medium transition-colors ${
+                      className={`relative cursor-pointer rounded-lg px-3.5 py-1.5 font-mono text-xs font-medium transition-colors ${
                         resumeMode === 'upload'
-                          ? 'bg-white text-neutral-900 shadow-xs'
+                          ? 'text-neutral-900'
                           : 'text-neutral-600 hover:text-neutral-900'
                       }`}
                     >
-                      Upload new PDF
+                      {resumeMode === 'upload' && (
+                        <motion.span
+                          layoutId="practice-resume-mode-pill"
+                          transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                          className="absolute inset-0 rounded-lg bg-white shadow-xs"
+                        />
+                      )}
+                      <span className="relative z-10">Upload new PDF</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setResumeMode('saved')}
-                      className={`cursor-pointer rounded-lg px-3 py-1.5 font-mono text-xs font-medium transition-colors ${
+                      className={`relative cursor-pointer rounded-lg px-3.5 py-1.5 font-mono text-xs font-medium transition-colors ${
                         resumeMode === 'saved'
-                          ? 'bg-white text-neutral-900 shadow-xs'
+                          ? 'text-neutral-900'
                           : 'text-neutral-600 hover:text-neutral-900'
                       }`}
                     >
-                      Use saved resume ({savedResumes.length})
+                      {resumeMode === 'saved' && (
+                        <motion.span
+                          layoutId="practice-resume-mode-pill"
+                          transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                          className="absolute inset-0 rounded-lg bg-white shadow-xs"
+                        />
+                      )}
+                      <span className="relative z-10">Use saved resume ({savedResumes.length})</span>
                     </button>
                   </div>
 
@@ -339,13 +358,6 @@ export function CreateInterviewModal({
 
               {step === 2 && (
                 <div className="space-y-5">
-                  {bgProcessing && (
-                    <div className="flex items-center gap-2 rounded-2xl border border-brand/20 bg-brand/[0.04] px-4 py-2.5 font-mono text-xs text-brand">
-                      <IconLoader2 aria-hidden="true" className="size-4 animate-spin" />
-                      Chunking & embedding your resume in the background...
-                    </div>
-                  )}
-
                   <div>
                     <span className="mb-2 block font-mono text-xs font-medium text-neutral-700">
                       Interview style
@@ -455,7 +467,7 @@ export function CreateInterviewModal({
                             </span>
                           </div>
                           <ul className="mt-2.5 space-y-1.5">
-                            {activeExtracted.projects.slice(0, 3).map((project) => (
+                            {activeExtracted.projects.map((project) => (
                               <li key={project.name} className="font-mono text-xs text-neutral-700">
                                 <span className="font-semibold text-neutral-900">{project.name}:</span>{' '}
                                 {project.description}

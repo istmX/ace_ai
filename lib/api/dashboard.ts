@@ -10,6 +10,10 @@ export type InterviewRecord = {
   correctAnswersCount: number
   createdAt: string
   completedAt: string | null
+  strongestAnswer?: {
+    excerpt: string
+    feedback: string
+  } | null
 }
 
 export type DashboardInsightsResponse = {
