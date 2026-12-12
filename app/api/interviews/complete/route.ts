@@ -4,8 +4,7 @@ import { z } from 'zod'
 import { InterviewStatus, InterviewType, Speaker } from '@/src/generated/prisma/client'
 import { invokeStructuredWithFallback } from '@/agent/llm'
 import { INTERVIEW_REPORT_SYSTEM_PROMPT } from '@/agent/prompts'
-import { DEFAULT_QUESTION_COUNT, INTERVIEW_SESSION_CREDIT_COST } from '@/lib/constants'
-import { consumeUserCredits } from '@/lib/credits'
+import { DEFAULT_QUESTION_COUNT } from '@/lib/constants'
 import { prisma } from '@/lib/db'
 import { checkPlanRateLimit } from '@/lib/rate-limiter'
 import {
@@ -63,6 +62,7 @@ export async function POST(request: Request) {
     if (!limit.allowed) return limit.response
 
     const body = (await request.json().catch(() => null)) as {
+      interviewId?: string | null
       resumeId?: string | null
       targetRole?: string
       interviewType?: string
@@ -75,7 +75,7 @@ export async function POST(request: Request) {
     const turns = (body?.turns ?? []).filter((t) => t.text.trim().length > 0)
     const candidateTurns = turns.filter((t) => t.speaker === 'You')
     const targetRole = body?.targetRole?.trim() || 'Software Engineer'
-    const totalQuestions = Math.max(1, body?.totalQuestions ?? DEFAULT_QUESTION_COUNT)
+    const totalQuestions = Math.max(1, body?.totalQuestions ?? Math.max(1, candidateTurns.length || DEFAULT_QUESTION_COUNT))
 
     // Verify resume belongs to user if provided
     let validResumeId: string | null = null
@@ -86,8 +86,6 @@ export async function POST(request: Request) {
       })
       validResumeId = resume?.id ?? null
     }
-
-    const creditCharge = await consumeUserCredits(dbUser.id, INTERVIEW_SESSION_CREDIT_COST)
 
     let report: z.infer<typeof reportSchema>
     if (candidateTurns.length === 0) {
@@ -153,41 +151,78 @@ export async function POST(request: Request) {
       Math.min(candidateTurns.length, Math.round(report.correctAnswersCount)),
     )
 
-    const interview = await prisma.interview.create({
-      data: {
-        userId: dbUser.id,
-        resumeId: validResumeId,
-        type: mapInterviewType(body?.interviewType),
-        targetRole,
-        jobDesc: body?.jobDescription?.trim() || null,
-        status: InterviewStatus.COMPLETED,
-        totalQuestions,
-        correctAnswersCount: correctCount,
-        overallScore: clampedScore,
-        strengths: report.strengths,
-        areasOfImprovement: report.areasOfImprovement,
-        topicSummary: { summary: report.topicSummary },
-        completedAt: new Date(),
-        turns: {
-          create: turns.map((t, index) => ({
-            turnIndex: index,
-            speaker: t.speaker === 'Ace' ? Speaker.AI : Speaker.CANDIDATE,
-            transcript: t.text.trim(),
-            isCorrect: t.speaker === 'You' && index <= correctCount * 2 ? true : undefined,
-          })),
-        },
-      },
-      select: {
-        id: true,
-        overallScore: true,
-        totalQuestions: true,
-        correctAnswersCount: true,
-        strengths: true,
-        areasOfImprovement: true,
-        topicSummary: true,
-        completedAt: true,
-      },
-    })
+    const existingInterview = body?.interviewId
+      ? await prisma.interview.findFirst({
+          where: { id: body.interviewId, userId: dbUser.id },
+          select: { id: true },
+        })
+      : null
+
+    const turnCreateData = turns.map((t, index) => ({
+      turnIndex: index,
+      speaker: t.speaker === 'Ace' ? Speaker.AI : Speaker.CANDIDATE,
+      transcript: t.text.trim(),
+      isCorrect: t.speaker === 'You' && index <= correctCount * 2 ? true : undefined,
+    }))
+
+    const interview = existingInterview
+      ? await prisma.interview.update({
+          where: { id: existingInterview.id },
+          data: {
+            status: InterviewStatus.COMPLETED,
+            totalQuestions,
+            correctAnswersCount: correctCount,
+            overallScore: clampedScore,
+            strengths: report.strengths,
+            areasOfImprovement: report.areasOfImprovement,
+            topicSummary: { summary: report.topicSummary },
+            completedAt: new Date(),
+            turns: {
+              deleteMany: {},
+              create: turnCreateData,
+            },
+          },
+          select: {
+            id: true,
+            overallScore: true,
+            totalQuestions: true,
+            correctAnswersCount: true,
+            strengths: true,
+            areasOfImprovement: true,
+            topicSummary: true,
+            completedAt: true,
+          },
+        })
+      : await prisma.interview.create({
+          data: {
+            userId: dbUser.id,
+            resumeId: validResumeId,
+            type: mapInterviewType(body?.interviewType),
+            targetRole,
+            jobDesc: body?.jobDescription?.trim() || null,
+            status: InterviewStatus.COMPLETED,
+            totalQuestions,
+            correctAnswersCount: correctCount,
+            overallScore: clampedScore,
+            strengths: report.strengths,
+            areasOfImprovement: report.areasOfImprovement,
+            topicSummary: { summary: report.topicSummary },
+            completedAt: new Date(),
+            turns: {
+              create: turnCreateData,
+            },
+          },
+          select: {
+            id: true,
+            overallScore: true,
+            totalQuestions: true,
+            correctAnswersCount: true,
+            strengths: true,
+            areasOfImprovement: true,
+            topicSummary: true,
+            completedAt: true,
+          },
+        })
 
     return Response.json(
       {
@@ -200,8 +235,8 @@ export async function POST(request: Request) {
           correctAnswersCount: correctCount,
           totalQuestions,
         },
-        creditsCharged: creditCharge.ok ? INTERVIEW_SESSION_CREDIT_COST : 0,
-        creditsBalance: creditCharge.creditsBalance,
+        creditsCharged: 0,
+        creditsBalance: dbUser.creditsBalance,
       },
       { status: 201, headers: noStoreHeaders },
     )

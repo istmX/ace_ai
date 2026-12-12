@@ -105,6 +105,7 @@ export async function POST(request: Request) {
       targetRole?: string
       interviewType?: string
       jobDescription?: string
+      interviewMode?: 'duration' | 'questions'
       questionCount?: number
       durationMinutes?: number
       language?: InterviewLanguage
@@ -184,7 +185,9 @@ export async function POST(request: Request) {
       const sessionBrief = [
         `Target Role: ${body?.targetRole || 'Software Engineer'}`,
         `Interview Type: ${body?.interviewType || 'Technical'}`,
-        `Pacing: Question ${Math.min(turnCount + 1, totalQuestions)} of ${totalQuestions} (${durationMinutes}-min session)`,
+        body?.interviewMode === 'questions'
+          ? `Pacing: Question-based (${Math.min(turnCount + 1, totalQuestions)} of ${totalQuestions})`
+          : `Pacing: Duration-based (${durationMinutes}-min session, cover as many relevant questions as fit naturally)`,
         body?.jobDescription ? `Job Description:\n${body.jobDescription.slice(0, 1200)}` : '',
       ]
         .filter(Boolean)

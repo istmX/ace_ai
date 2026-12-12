@@ -91,6 +91,7 @@ export function LiveInterviewRoom() {
   const hinglishCleanupRef = useRef<(() => void) | null>(null)
 
   const targetRole = setup?.targetRole ?? 'Software Engineer'
+  const interviewMode = setup?.interviewMode ?? 'duration'
   const totalQuestions = setup?.questionCount ?? DEFAULT_QUESTION_COUNT
   const durationMinutes = setup?.durationMinutes ?? DEFAULT_DURATION_MINUTES
   const language: InterviewLanguage = setup?.language === 'hinglish' ? 'hinglish' : 'english'
@@ -285,6 +286,7 @@ export function LiveInterviewRoom() {
           targetRole,
           interviewType: setup?.interviewType,
           jobDescription: setup?.jobDescription,
+          interviewMode,
           questionCount: totalQuestions,
           durationMinutes,
           language,
@@ -314,7 +316,9 @@ export function LiveInterviewRoom() {
           ...prev,
           { id: `a-${Date.now()}`, speaker: 'Ace', text: finalReply },
         ])
-        setQuestionIndex((q) => Math.min(totalQuestions, q + 1))
+        setQuestionIndex((q) =>
+          interviewMode === 'questions' ? Math.min(totalQuestions, q + 1) : q + 1,
+        )
         await speakAce(finalReply)
       }
     } catch (error) {
@@ -342,6 +346,7 @@ export function LiveInterviewRoom() {
           targetRole,
           interviewType: setup?.interviewType,
           jobDescription: setup?.jobDescription,
+          interviewMode,
           questionCount: totalQuestions,
           durationMinutes,
           language,
@@ -537,12 +542,13 @@ export function LiveInterviewRoom() {
         creditsCharged: number
         creditsBalance: number | null
       }>('/api/interviews/complete', {
+        interviewId: setup?.interviewId ?? null,
         resumeId: setup?.resumeId ?? null,
         targetRole,
         interviewType: setup?.interviewType,
         jobDescription: setup?.jobDescription,
         durationSeconds: elapsedSeconds,
-        totalQuestions,
+        totalQuestions: interviewMode === 'questions' ? totalQuestions : questionIndex,
         turns: turns.map((t) => ({ speaker: t.speaker, text: t.text })),
       })
 
@@ -597,24 +603,28 @@ export function LiveInterviewRoom() {
             />
             <span>{hasJoined ? (isPaused ? 'Paused' : 'Recording') : 'Ready'}</span>
             <span className="text-neutral-500">
-              {formatTimer(elapsedSeconds)} / {formatTimer(durationMinutes * 60)}
+              {interviewMode === 'duration'
+                ? `${formatTimer(elapsedSeconds)} / ${formatTimer(durationMinutes * 60)}`
+                : formatTimer(elapsedSeconds)}
             </span>
           </div>
 
           <div className="flex items-center gap-3">
             <span className="font-mono text-xs tabular-nums text-neutral-700">
-              Q{questionIndex}/{totalQuestions}
+              {interviewMode === 'questions' ? `Q${questionIndex}/${totalQuestions}` : `Q${questionIndex}`}
             </span>
-            <div className="hidden items-center gap-1 sm:flex">
-              {Array.from({ length: totalQuestions }).map((_, idx) => (
-                <span
-                  key={idx}
-                  className={`h-1.5 w-4 rounded-full transition-colors ${
-                    idx < questionIndex ? 'bg-brand' : 'bg-neutral-300'
-                  }`}
-                />
-              ))}
-            </div>
+            {interviewMode === 'questions' && (
+              <div className="hidden items-center gap-1 sm:flex">
+                {Array.from({ length: totalQuestions }).map((_, idx) => (
+                  <span
+                    key={idx}
+                    className={`h-1.5 w-4 rounded-full transition-colors ${
+                      idx < questionIndex ? 'bg-brand' : 'bg-neutral-300'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
             {hasJoined && !completion && !isFinishing && (
               <button
                 type="button"
