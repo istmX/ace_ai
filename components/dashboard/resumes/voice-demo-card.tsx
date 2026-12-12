@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CommitStrategy, useScribe } from '@elevenlabs/react'
 import axios, { AxiosError } from 'axios'
 import { IconMicrophone, IconPlayerStop, IconSend, IconVolume } from '@tabler/icons-react'
@@ -9,6 +9,8 @@ import { Button } from '@/components/ui/button'
 import { InlineIcon } from '@/components/ui/inline-icon'
 import { SpeechChunkBuffer, stripFillerWords } from '@/lib/speech-buffer'
 import { useActiveResume } from '@/store/resume-store'
+
+const SILENCE_AUTO_SEND_MS = 5000
 
 const VOICE_OPTIONS = [
   { id: 'EXAVITQu4vr4xnSDxMaL', label: 'Sarah (Female)' },
@@ -25,6 +27,9 @@ export function VoiceDemoCard() {
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const chunkBufferRef = useRef(new SpeechChunkBuffer())
   const fullTranscriptRef = useRef('')
+  const silenceTimerRef = useRef<number | null>(null)
+  const isSpeakingRef = useRef(false)
+  const isStreamingAiRef = useRef(false)
   const activeResume = useActiveResume()
 
   const [voiceId, setVoiceId] = useState<string>(VOICE_OPTIONS[0].id)
@@ -38,6 +43,38 @@ export function VoiceDemoCard() {
   const [streamingReply, setStreamingReply] = useState('')
   const [manualInput, setManualInput] = useState('')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (silenceTimerRef.current !== null) {
+        window.clearTimeout(silenceTimerRef.current)
+      }
+    }
+  }, [])
+
+  function clearSilenceTimer() {
+    if (silenceTimerRef.current !== null) {
+      window.clearTimeout(silenceTimerRef.current)
+      silenceTimerRef.current = null
+    }
+  }
+
+  function armSilenceTimer() {
+    clearSilenceTimer()
+    silenceTimerRef.current = window.setTimeout(() => {
+      if (isSpeakingRef.current || isStreamingAiRef.current) return
+      const flushed = chunkBufferRef.current.flush()
+      void processNewChunks(flushed)
+
+      const spoken = fullTranscriptRef.current.trim()
+      if (!spoken) return
+
+      fullTranscriptRef.current = ''
+      setCommittedText('')
+      setPartialText('')
+      void sendToStreamingAi(spoken)
+    }, SILENCE_AUTO_SEND_MS)
+  }
 
   async function processNewChunks(newChunks: string[]) {
     if (newChunks.length === 0) return
@@ -68,9 +105,13 @@ export function VoiceDemoCard() {
     modelId: 'scribe_v3_live',
     commitStrategy: CommitStrategy.VAD,
     onPartialTranscript: (data) => {
-      setPartialText(stripFillerWords(data.text))
+      if (isSpeakingRef.current || isStreamingAiRef.current) return
+      const clean = stripFillerWords(data.text)
+      setPartialText(clean)
+      if (clean) armSilenceTimer()
     },
     onCommittedTranscript: (data) => {
+      if (isSpeakingRef.current || isStreamingAiRef.current) return
       const segment = stripFillerWords(data.text)
       if (!segment) return
 
@@ -83,6 +124,7 @@ export function VoiceDemoCard() {
 
       const readyChunks = chunkBufferRef.current.push(segment)
       void processNewChunks(readyChunks)
+      armSilenceTimer()
     },
     onError: (err) => {
       setErrorMessage(err instanceof Error ? err.message : 'Realtime STT error')
@@ -96,6 +138,7 @@ export function VoiceDemoCard() {
     if (!trimmed) return
 
     setErrorMessage(null)
+    isSpeakingRef.current = true
     setIsSpeaking(true)
 
     try {
@@ -117,14 +160,17 @@ export function VoiceDemoCard() {
       audioRef.current = audio
       audio.onended = () => {
         URL.revokeObjectURL(url)
+        isSpeakingRef.current = false
         setIsSpeaking(false)
       }
       audio.onerror = () => {
         URL.revokeObjectURL(url)
+        isSpeakingRef.current = false
         setIsSpeaking(false)
       }
       await audio.play()
     } catch (error) {
+      isSpeakingRef.current = false
       setIsSpeaking(false)
       const msg =
         error instanceof AxiosError
@@ -138,7 +184,9 @@ export function VoiceDemoCard() {
     const clean = stripFillerWords(userText)
     if (!clean) return
 
+    clearSilenceTimer()
     setErrorMessage(null)
+    isStreamingAiRef.current = true
     setIsStreamingAi(true)
     setStreamingReply('')
 
@@ -182,6 +230,7 @@ export function VoiceDemoCard() {
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Streaming AI error')
     } finally {
+      isStreamingAiRef.current = false
       setIsStreamingAi(false)
       setStreamingReply('')
     }
@@ -194,6 +243,7 @@ export function VoiceDemoCard() {
     setSpeechChunks([])
     fullTranscriptRef.current = ''
     chunkBufferRef.current.reset()
+    clearSilenceTimer()
     setIsConnecting(true)
 
     try {
@@ -217,7 +267,8 @@ export function VoiceDemoCard() {
     }
   }
 
-  async function stopAndReply() {
+  async function stopSession() {
+    clearSilenceTimer()
     scribe.disconnect()
     setPartialText('')
 
@@ -225,6 +276,8 @@ export function VoiceDemoCard() {
     await processNewChunks(flushed)
 
     const spoken = fullTranscriptRef.current.trim()
+    fullTranscriptRef.current = ''
+    setCommittedText('')
     if (spoken) {
       await sendToStreamingAi(spoken)
     }
@@ -242,7 +295,7 @@ export function VoiceDemoCard() {
               Live AI Voice Conversation
             </h2>
             <p className="mt-1 font-mono text-xs leading-5 text-neutral-600 sm:text-sm">
-              Filler-free Scribe v3 Live STT → Streaming Groq/Gemini AI → Sarah TTS voice.
+              Hands-free Scribe v3 Live STT (auto-sends after 5s silence) → Streaming AI → Sarah TTS.
             </p>
           </div>
         </div>
@@ -266,9 +319,9 @@ export function VoiceDemoCard() {
       <div className="mt-5 space-y-4">
         <div className="flex flex-wrap items-center gap-3">
           {isStreamingMic ? (
-            <Button type="button" variant="primary" size="sm" onClick={() => void stopAndReply()}>
+            <Button type="button" variant="secondary" size="sm" onClick={() => void stopSession()}>
               <IconPlayerStop aria-hidden="true" className="size-4" data-icon="inline-start" />
-              Stop & send to AI
+              End voice session
             </Button>
           ) : (
             <Button
@@ -280,12 +333,12 @@ export function VoiceDemoCard() {
               onClick={() => void startStreaming()}
             >
               <IconMicrophone aria-hidden="true" className="size-4" data-icon="inline-start" />
-              {isConnecting ? 'Connecting...' : 'Start live mic'}
+              {isConnecting ? 'Connecting...' : 'Join voice interview'}
             </Button>
           )}
 
           <span className="font-mono text-[11px] text-neutral-500">
-            Mic: {scribe.status} {isStreamingAi ? '· AI streaming...' : isSpeaking ? '· Sarah speaking...' : ''}
+            Mic: {scribe.status} {isStreamingAi ? '· AI streaming...' : isSpeaking ? '· Sarah speaking...' : isStreamingMic ? '· Auto-send on 5s silence' : ''}
           </span>
         </div>
 
@@ -313,8 +366,8 @@ export function VoiceDemoCard() {
                 key={`${turn.role}-${idx}`}
                 className={`rounded-xl px-3.5 py-2.5 font-mono text-xs leading-5 ${
                   turn.role === 'user'
-                    ? 'bg-white text-neutral-900 border border-neutral-200'
-                    : 'bg-brand/10 text-neutral-900 border border-brand/20'
+                    ? 'border border-neutral-200 bg-white text-neutral-900'
+                    : 'border border-brand/20 bg-brand/10 text-neutral-900'
                 }`}
               >
                 <span className="mb-0.5 block text-[10px] font-semibold text-neutral-500">
