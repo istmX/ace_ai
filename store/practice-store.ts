@@ -2,6 +2,8 @@ import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import type { ExtractedResumeData } from '@/components/dashboard/practice/extracted-resume-view'
 
+import type { InterviewLanguage } from '@/lib/constants'
+
 export type PersistedInterviewSetup = {
   resumeId: string | null
   resumeName: string
@@ -9,6 +11,9 @@ export type PersistedInterviewSetup = {
   interviewType: string
   targetRole: string
   jobDescription: string
+  questionCount: number
+  durationMinutes: number
+  language: InterviewLanguage
   extracted: ExtractedResumeData | null
   isProcessingInBackground: boolean
 }

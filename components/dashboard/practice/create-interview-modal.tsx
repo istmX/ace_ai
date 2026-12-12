@@ -25,15 +25,17 @@ import { streamResumePdf } from '@/lib/api/resume'
 import { usePracticeStore, type PersistedInterviewSetup } from '@/store/practice-store'
 import { useResumeStore, useResumes } from '@/store/resume-store'
 
-const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1]
+import {
+  DEFAULT_DURATION_MINUTES,
+  DEFAULT_QUESTION_COUNT,
+  DURATION_OPTIONS,
+  INTERVIEW_LANGUAGES,
+  INTERVIEW_TYPES,
+  QUESTION_COUNTS,
+  type InterviewLanguage,
+} from '@/lib/constants'
 
-const INTERVIEW_TYPES = [
-  'Resume-based',
-  'Resume + JD Hybrid',
-  'Job Role',
-  'System Design',
-  'Behavioral',
-] as const
+const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1]
 
 type CreateInterviewModalProps = {
   open: boolean
@@ -68,6 +70,9 @@ export function CreateInterviewModal({
   const [interviewType, setInterviewType] = useState<string>(INTERVIEW_TYPES[1])
   const [targetRole, setTargetRole] = useState('Full-Stack AI Engineer')
   const [jobDescription, setJobDescription] = useState('')
+  const [questionCount, setQuestionCount] = useState<number>(DEFAULT_QUESTION_COUNT)
+  const [durationMinutes, setDurationMinutes] = useState<number>(DEFAULT_DURATION_MINUTES)
+  const [language, setLanguage] = useState<InterviewLanguage>('english')
 
   useEffect(() => {
     if (!open) return
@@ -168,6 +173,9 @@ export function CreateInterviewModal({
       interviewType,
       targetRole: targetRole.trim() || 'Software Engineer',
       jobDescription: jobDescription.trim(),
+      questionCount,
+      durationMinutes,
+      language,
       extracted: activeExtracted,
       isProcessingInBackground: resumeMode === 'upload' && bgProcessing,
     })
@@ -399,6 +407,83 @@ export function CreateInterviewModal({
                     placeholder="Paste the job description, key responsibilities, and required stack..."
                     helperText="Ace cross-questions you against both your resume and this job description."
                   />
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <span className="mb-2 block font-mono text-xs font-medium text-neutral-700">
+                        Questions
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {QUESTION_COUNTS.map((count) => {
+                          const active = questionCount === count
+                          return (
+                            <button
+                              key={count}
+                              type="button"
+                              onClick={() => setQuestionCount(count)}
+                              className={`cursor-pointer rounded-xl border px-3 py-1.5 font-mono text-xs transition-colors ${
+                                active
+                                  ? 'border-brand bg-brand/10 font-medium text-brand'
+                                  : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100'
+                              }`}
+                            >
+                              {count} Qs
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="mb-2 block font-mono text-xs font-medium text-neutral-700">
+                        Duration
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {DURATION_OPTIONS.map((mins) => {
+                          const active = durationMinutes === mins
+                          return (
+                            <button
+                              key={mins}
+                              type="button"
+                              onClick={() => setDurationMinutes(mins)}
+                              className={`cursor-pointer rounded-xl border px-3 py-1.5 font-mono text-xs transition-colors ${
+                                active
+                                  ? 'border-brand bg-brand/10 font-medium text-brand'
+                                  : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100'
+                              }`}
+                            >
+                              {mins} min
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="mb-2 block font-mono text-xs font-medium text-neutral-700">
+                        Language
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {INTERVIEW_LANGUAGES.map((lang) => {
+                          const active = language === lang.id
+                          return (
+                            <button
+                              key={lang.id}
+                              type="button"
+                              onClick={() => setLanguage(lang.id)}
+                              className={`cursor-pointer rounded-xl border px-3 py-1.5 font-mono text-xs transition-colors ${
+                                active
+                                  ? 'border-brand bg-brand/10 font-medium text-brand'
+                                  : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100'
+                              }`}
+                            >
+                              {lang.label}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -410,8 +495,9 @@ export function CreateInterviewModal({
                         {targetRole || 'Software Engineer'} · {interviewType}
                       </p>
                       <p className="mt-0.5 font-mono text-xs text-neutral-600">
-                        Resume: {activeResumeName}
-                        {jobDescription ? ` · JD attached (${jobDescription.length} chars)` : ' · No JD attached'}
+                        Resume: {activeResumeName} · {questionCount} questions · {durationMinutes} min ·{' '}
+                        {language === 'hinglish' ? 'Hinglish' : 'English'}
+                        {jobDescription ? ` · JD attached` : ' · No JD attached'}
                       </p>
                     </div>
                     <span className="rounded-full bg-white px-3 py-1 font-mono text-xs font-medium text-brand shadow-xs">

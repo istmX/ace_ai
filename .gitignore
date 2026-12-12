@@ -42,3 +42,6 @@ next-env.d.ts
 .neon
 # Local secrets written by `elevenlabs onboard`
 /.env
+
+# Local dummy resumes
+/dummy/

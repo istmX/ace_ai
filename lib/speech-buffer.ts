@@ -1,7 +1,21 @@
-const FILLER_REGEX = /\b(um+|uh+|er+|ah+|hmm+|uh-huh|you know|i mean)\b[,.]*/gi
+import {
+  DEVANAGARI_AND_NON_LATIN_REGEX,
+  FILLER_WORDS_REGEX,
+  LEADING_DISCOURSE_FILLER_REGEX,
+  SPEECH_BUFFER_DEFAULTS,
+} from '@/lib/constants'
 
 export function stripFillerWords(text: string): string {
-  return text.replace(FILLER_REGEX, ' ').replace(/\s+/g, ' ').trim()
+  const withoutDevanagari = text.replace(DEVANAGARI_AND_NON_LATIN_REGEX, ' ')
+  const withoutFillers = withoutDevanagari
+    .replace(FILLER_WORDS_REGEX, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(LEADING_DISCOURSE_FILLER_REGEX, '')
+    .replace(/^[,.\s-]+/, '')
+    .trim()
+
+  return withoutFillers
 }
 
 export class SpeechChunkBuffer {
@@ -17,9 +31,9 @@ export class SpeechChunkBuffer {
     overlapChars?: number
     maxWindowChunks?: number
   }) {
-    this.maxChunkChars = options?.maxChunkChars ?? 260
-    this.overlapChars = options?.overlapChars ?? 48
-    this.maxWindowChunks = options?.maxWindowChunks ?? 32
+    this.maxChunkChars = options?.maxChunkChars ?? SPEECH_BUFFER_DEFAULTS.maxChunkChars
+    this.overlapChars = options?.overlapChars ?? SPEECH_BUFFER_DEFAULTS.overlapChars
+    this.maxWindowChunks = options?.maxWindowChunks ?? SPEECH_BUFFER_DEFAULTS.maxWindowChunks
   }
 
   private enqueue(chunk: string): string | null {

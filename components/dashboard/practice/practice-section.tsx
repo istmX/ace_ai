@@ -9,6 +9,7 @@ import { CreateInterviewModal } from '@/components/dashboard/practice/create-int
 import { DotGridBackdrop } from '@/components/dashboard/practice/dot-grid-backdrop'
 import { ExtractedResumeView } from '@/components/dashboard/practice/extracted-resume-view'
 import { Button } from '@/components/ui/button'
+import { DEFAULT_DURATION_MINUTES, DEFAULT_QUESTION_COUNT } from '@/lib/constants'
 import { usePracticeStore } from '@/store/practice-store'
 import { useResumes } from '@/store/resume-store'
 
@@ -40,7 +41,9 @@ export function PracticeSection() {
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand/20 bg-brand/[0.04] px-5 py-3.5">
               <div className="font-mono text-xs text-neutral-800">
                 <span className="font-semibold text-neutral-900">{setup.targetRole}</span> ·{' '}
-                {setup.interviewType}
+                {setup.interviewType} · {setup.questionCount ?? DEFAULT_QUESTION_COUNT} Qs ·{' '}
+                {setup.durationMinutes ?? DEFAULT_DURATION_MINUTES} min ·{' '}
+                {setup.language === 'hinglish' ? 'Hinglish' : 'English'}
                 {setup.jobDescription ? ' · JD attached' : ''}
               </div>
               <span className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-brand">
