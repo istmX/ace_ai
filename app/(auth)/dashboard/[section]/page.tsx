@@ -107,6 +107,14 @@ export default async function DashboardSectionPage({
     )
   }
 
+  if (section === 'interview') {
+    return (
+      <div className="mx-auto flex min-h-screen w-full max-w-7xl flex-col justify-center p-4 sm:p-6">
+        <LiveInterviewRoom />
+      </div>
+    )
+  }
+
   if (!isDashboardScreen(section)) notFound()
   const screen = screens[section]
 

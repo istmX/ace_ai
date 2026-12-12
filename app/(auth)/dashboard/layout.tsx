@@ -1,12 +1,6 @@
 import type { ReactNode } from 'react'
-import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
-import DashboardSidebar from '@/components/dashboard/sidebar'
+import { DashboardShell } from '@/components/dashboard/dashboard-shell'
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
-  return (
-    <SidebarProvider>
-      <DashboardSidebar />
-      <SidebarInset>{children}</SidebarInset>
-    </SidebarProvider>
-  )
+  return <DashboardShell>{children}</DashboardShell>
 }

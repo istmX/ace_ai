@@ -14,12 +14,11 @@ import {
   IconPlayerStop,
   IconSend,
   IconSparkles,
+  IconUser,
   IconVideo,
   IconVideoOff,
-  IconVolume,
   IconX,
 } from '@tabler/icons-react'
-import Logo from '@/components/logo'
 import { Button } from '@/components/ui/button'
 import { useWebRtcMedia } from '@/hooks/use-webrtc'
 import { SpeechChunkBuffer, stripFillerWords } from '@/lib/speech-buffer'
@@ -34,7 +33,6 @@ type RoomTurn = {
   id: string
   speaker: 'Ace' | 'You'
   text: string
-  strongNote?: string
 }
 
 type CompletionSummary = {
@@ -55,11 +53,10 @@ export function LiveInterviewRoom() {
   const setup = usePracticeStore((s) => s.setup)
   const {
     videoRef,
-    isReady: mediaReady,
     cameraEnabled,
     micEnabled,
     permissionError,
-    startMedia,
+    startMic,
     stopMedia,
     toggleCamera,
     toggleMic,
@@ -72,24 +69,21 @@ export function LiveInterviewRoom() {
   const isSpeakingRef = useRef(false)
   const isStreamingAiRef = useRef(false)
 
+  const targetRole = setup?.targetRole ?? 'Software Engineer'
+  const openingQuestion = `Hi! I'm Ace. Let's start with a quick introduction—walk me through your background for ${targetRole}.`
+
   const [hasJoined, setHasJoined] = useState(false)
   const [isPaused, setIsPaused] = useState(false)
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [questionIndex, setQuestionIndex] = useState(1)
-  const [currentQuestion, setCurrentQuestion] = useState(
-    `Hi! I'm Ace. Let's start with a quick introduction—walk me through your background for ${setup?.targetRole ?? 'this role'}.`,
-  )
   const [turns, setTurns] = useState<RoomTurn[]>([
-    {
-      id: 'q-1',
-      speaker: 'Ace',
-      text: `Hi! I'm Ace. Let's start with a quick introduction—walk me through your background for ${setup?.targetRole ?? 'this role'}.`,
-    },
+    { id: 'q-1', speaker: 'Ace', text: openingQuestion },
   ])
   const [partialText, setPartialText] = useState('')
   const [committedText, setCommittedText] = useState('')
   const [manualInput, setManualInput] = useState('')
   const [isStreamingAi, setIsStreamingAi] = useState(false)
+  const [streamingReply, setStreamingReply] = useState('')
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [completion, setCompletion] = useState<CompletionSummary | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -169,7 +163,7 @@ export function LiveInterviewRoom() {
     },
   })
 
-  async function speakSarah(text: string) {
+  async function speakAce(text: string) {
     const trimmed = text.trim()
     if (!trimmed) return
 
@@ -216,6 +210,7 @@ export function LiveInterviewRoom() {
     clearSilenceTimer()
     isStreamingAiRef.current = true
     setIsStreamingAi(true)
+    setStreamingReply('')
     setErrorMessage(null)
 
     const userTurnId = `u-${Date.now()}`
@@ -252,31 +247,32 @@ export function LiveInterviewRoom() {
         const { done, value } = await reader.read()
         if (done) break
         reply += decoder.decode(value, { stream: true })
-        setCurrentQuestion(reply)
+        setStreamingReply(reply)
       }
 
       const finalReply = reply.trim()
+      setStreamingReply('')
       if (finalReply) {
-        setCurrentQuestion(finalReply)
         setTurns((prev) => [
           ...prev,
           { id: `a-${Date.now()}`, speaker: 'Ace', text: finalReply },
         ])
         setQuestionIndex((q) => Math.min(TOTAL_QUESTIONS, q + 1))
-        await speakSarah(finalReply)
+        await speakAce(finalReply)
       }
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Streaming failed')
     } finally {
       isStreamingAiRef.current = false
       setIsStreamingAi(false)
+      setStreamingReply('')
     }
   }
 
   async function handleJoinRoom() {
     setErrorMessage(null)
     setHasJoined(true)
-    await startMedia()
+    await startMic()
 
     try {
       const { data } = await axios.get<{ token: string }>('/api/voice/stt-token')
@@ -292,7 +288,7 @@ export function LiveInterviewRoom() {
       setErrorMessage(msg)
     }
 
-    void speakSarah(currentQuestion)
+    void speakAce(openingQuestion)
   }
 
   function handleEndInterview() {
@@ -312,49 +308,35 @@ export function LiveInterviewRoom() {
     })
   }
 
-  const targetRole = setup?.targetRole ?? 'Full-Stack AI Engineer'
   const isWaveActive =
     hasJoined && !isPaused && (isSpeaking || Boolean(partialText) || Boolean(committedText))
 
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-      {/* Left: Glassmorphic Interview Stage */}
-      <section className="relative flex min-h-[540px] flex-col justify-between overflow-hidden rounded-3xl border border-neutral-800 bg-neutral-950 p-4 text-white shadow-xl sm:p-6 lg:col-span-8">
-        {/* Camera Feed or Dark Ambient Stage */}
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
-          className={`absolute inset-0 h-full w-full -scale-x-100 object-cover transition-opacity duration-300 ${
-            hasJoined && mediaReady && cameraEnabled ? 'opacity-100' : 'opacity-0'
-          }`}
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_30%,rgba(64,124,249,0.22),rgba(14,11,26,0.92))]"
-        />
-
-        {/* Top Glass Navbar */}
-        <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/15 bg-black/35 px-4 py-2.5 backdrop-blur-md">
-          <div className="flex items-center gap-3">
-            <Logo showName={false} markClassName="size-8" />
-            <div>
-              <p className="font-display text-sm font-semibold text-white">Ace Interviewer</p>
-              <p className="font-mono text-[11px] text-white/70">{targetRole}</p>
-            </div>
+      {/* Unified Light-Gray Interview Stage */}
+      <section className="relative flex min-h-[580px] flex-col justify-between overflow-hidden rounded-3xl border border-neutral-200 bg-neutral-100 p-4 sm:p-6 lg:col-span-8">
+        {/* Top Minimal Status Bar */}
+        <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-neutral-200 bg-white/90 px-4 py-2.5 backdrop-blur-md">
+          <div className="flex items-center gap-2.5 font-mono text-xs tabular-nums text-neutral-800">
+            <span
+              className={`size-2 rounded-full ${
+                hasJoined && !isPaused ? 'bg-red-500' : 'bg-neutral-400'
+              }`}
+            />
+            <span>{hasJoined ? (isPaused ? 'Paused' : 'Recording') : 'Ready'}</span>
+            <span className="text-neutral-500">{formatTimer(elapsedSeconds)}</span>
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="font-mono text-xs tabular-nums text-white/90">
+            <span className="font-mono text-xs tabular-nums text-neutral-700">
               Q{questionIndex}/{TOTAL_QUESTIONS}
             </span>
             <div className="hidden items-center gap-1 sm:flex">
               {Array.from({ length: TOTAL_QUESTIONS }).map((_, idx) => (
                 <span
                   key={idx}
-                  className={`h-1 w-4 rounded-full transition-colors ${
-                    idx < questionIndex ? 'bg-brand' : 'bg-white/25'
+                  className={`h-1.5 w-4 rounded-full transition-colors ${
+                    idx < questionIndex ? 'bg-brand' : 'bg-neutral-300'
                   }`}
                 />
               ))}
@@ -364,7 +346,7 @@ export function LiveInterviewRoom() {
                 type="button"
                 onClick={() => setIsPaused((p) => !p)}
                 aria-label={isPaused ? 'Resume interview' : 'Pause interview'}
-                className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-white/10 text-white transition-colors hover:bg-white/20"
+                className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-neutral-200 bg-neutral-50 text-neutral-700 transition-colors hover:bg-neutral-100"
               >
                 {isPaused ? (
                   <IconPlayerPlay aria-hidden="true" className="size-4" />
@@ -376,39 +358,91 @@ export function LiveInterviewRoom() {
           </div>
         </header>
 
-        {/* Recording Badge / Pre-Join Prompt */}
-        <div className="relative z-10 my-auto flex flex-col items-center justify-center py-6">
-          {!hasJoined ? (
-            <div className="max-w-md rounded-3xl border border-white/15 bg-black/45 p-6 text-center backdrop-blur-md">
-              <p className="font-display text-xl font-semibold text-white">
-                Ready to start your interview?
-              </p>
-              <p className="mt-2 font-mono text-xs leading-5 text-white/75">
-                Ace will ask for camera and microphone permission, then begin with your resume and target role ({targetRole}).
-              </p>
-              <div className="mt-5 flex justify-center gap-3">
-                <Button type="button" variant="primary" size="sm" onClick={() => void handleJoinRoom()}>
-                  <IconMicrophone aria-hidden="true" className="size-4" data-icon="inline-start" />
-                  Allow camera & start
-                </Button>
-              </div>
+        {/* Side-by-Side Participant Tiles: Ace (Left) & You (Right) */}
+        <div className="relative z-10 my-4 grid flex-1 grid-cols-1 gap-4 sm:grid-cols-2">
+          {/* Left: Ace Interviewer */}
+          <div
+            className={`relative flex min-h-[260px] flex-col items-center justify-center overflow-hidden rounded-2xl border bg-white p-6 transition-colors ${
+              isSpeaking ? 'border-brand ring-2 ring-brand/20' : 'border-neutral-200'
+            }`}
+          >
+            <div className="relative flex size-28 items-center justify-center overflow-hidden rounded-full border-2 border-neutral-200 bg-neutral-100 sm:size-32">
+              <img
+                src="/interview-still.webp"
+                alt="Ace interviewer"
+                className="h-full w-full object-cover"
+              />
             </div>
-          ) : (
-            <div className="self-start rounded-full border border-white/15 bg-black/40 px-3 py-1 font-mono text-xs tabular-nums text-white backdrop-blur-md">
-              <span className="mr-2 inline-block size-2 rounded-full bg-red-500" />
-              {isPaused ? 'Paused' : 'Recording'} {formatTimer(elapsedSeconds)}
+            <p className="mt-4 font-display text-base font-semibold text-neutral-900">
+              Ace
+            </p>
+            <p className="mt-0.5 font-mono text-xs text-neutral-500">
+              {isStreamingAi ? 'Thinking...' : isSpeaking ? 'Speaking...' : 'Interviewer'}
+            </p>
+          </div>
+
+          {/* Right: Candidate (You) - Mic-first, optional Camera */}
+          <div className="relative flex min-h-[260px] flex-col items-center justify-center overflow-hidden rounded-2xl border border-neutral-200 bg-white p-6">
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              className={`absolute inset-0 h-full w-full -scale-x-100 object-cover transition-opacity duration-200 ${
+                cameraEnabled ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+
+            {!cameraEnabled && (
+              <div className="relative z-10 flex flex-col items-center text-center">
+                <div className="flex size-28 items-center justify-center rounded-full border-2 border-neutral-200 bg-neutral-100 text-neutral-500 sm:size-32">
+                  <IconUser aria-hidden="true" className="size-12" />
+                </div>
+                <p className="mt-4 font-display text-base font-semibold text-neutral-900">
+                  You
+                </p>
+                <p className="mt-0.5 font-mono text-xs text-neutral-500">
+                  {hasJoined ? (micEnabled ? 'Microphone active' : 'Muted') : 'Camera optional'}
+                </p>
+              </div>
+            )}
+
+            {cameraEnabled && (
+              <span className="absolute bottom-3 left-3 z-10 rounded-full bg-black/55 px-2.5 py-1 font-mono text-[11px] text-white backdrop-blur-sm">
+                You
+              </span>
+            )}
+          </div>
+
+          {/* Pre-Join Mic Permission Overlay */}
+          {!hasJoined && (
+            <div className="absolute inset-0 z-20 flex items-center justify-center rounded-2xl bg-neutral-900/20 p-4 backdrop-blur-[2px]">
+              <div className="max-w-sm rounded-3xl border border-neutral-200 bg-white p-6 text-center shadow-xl">
+                <p className="font-display text-lg font-semibold text-neutral-900">
+                  Allow access to mic to start
+                </p>
+                <p className="mt-1.5 font-mono text-xs leading-5 text-neutral-600">
+                  Microphone access lets Ace hear your answers. Camera is optional and can be turned on anytime.
+                </p>
+                <div className="mt-5 flex justify-center">
+                  <Button type="button" variant="primary" size="sm" onClick={() => void handleJoinRoom()}>
+                    <IconMicrophone aria-hidden="true" className="size-4" data-icon="inline-start" />
+                    Allow microphone & start
+                  </Button>
+                </div>
+              </div>
             </div>
           )}
         </div>
 
-        {/* Completion Score Card Overlay (Right side on Stage) */}
+        {/* Completion Score Card Overlay */}
         <AnimatePresence>
           {completion && (
             <motion.aside
               initial={{ opacity: 0, x: 16, scale: 0.96 }}
               animate={{ opacity: 1, x: 0, scale: 1 }}
               exit={{ opacity: 0, x: 16, scale: 0.96 }}
-              className="relative z-20 mb-4 self-end rounded-3xl border border-white/25 bg-white/90 p-5 text-neutral-900 shadow-2xl backdrop-blur-xl sm:absolute sm:right-6 sm:top-20 sm:mb-0 sm:w-80"
+              className="relative z-30 mb-4 self-end rounded-3xl border border-neutral-200 bg-white/95 p-5 text-neutral-900 shadow-2xl backdrop-blur-xl sm:absolute sm:right-6 sm:top-20 sm:mb-0 sm:w-80"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-1 font-mono text-[10px] font-semibold text-emerald-800">
@@ -419,7 +453,7 @@ export function LiveInterviewRoom() {
                   type="button"
                   onClick={() => router.push('/dashboard/interviews')}
                   aria-label="Close summary"
-                  className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-neutral-200/70 text-neutral-700 hover:bg-neutral-300"
+                  className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
                 >
                   <IconX aria-hidden="true" className="size-3.5" />
                 </button>
@@ -469,91 +503,78 @@ export function LiveInterviewRoom() {
           )}
         </AnimatePresence>
 
-        {/* Bottom Question Caption + Controls Dock */}
-        <div className="relative z-10 space-y-4">
-          <div className="max-w-xl rounded-2xl border border-white/15 bg-black/45 px-4 py-3 backdrop-blur-md">
-            <p className="flex items-center gap-1.5 font-mono text-[10px] font-semibold tracking-wider text-white/70">
-              <IconVolume aria-hidden="true" className="size-3.5 text-brand" />
-              ACE ASKS {isStreamingAi ? '· THINKING...' : isSpeaking ? '· SPEAKING' : ''}
-            </p>
-            <p className="mt-1 font-display text-base font-medium leading-snug text-white sm:text-lg">
-              {currentQuestion}
-            </p>
-          </div>
-
+        {/* Bottom Controls Dock */}
+        <div className="relative z-10 flex justify-center">
           {hasJoined && (
-            <div className="flex justify-center">
-              <div className="inline-flex items-center gap-3 rounded-full border border-white/20 bg-black/45 px-3 py-2 backdrop-blur-md">
-                <button
-                  type="button"
-                  onClick={toggleCamera}
-                  aria-label={cameraEnabled ? 'Turn off camera' : 'Turn on camera'}
-                  className={`flex size-10 cursor-pointer items-center justify-center rounded-full border transition-colors ${
-                    cameraEnabled
-                      ? 'border-white/20 bg-white/10 text-white hover:bg-white/20'
-                      : 'border-red-400/40 bg-red-500/20 text-red-200'
-                  }`}
-                >
-                  {cameraEnabled ? (
-                    <IconVideo aria-hidden="true" className="size-4" />
-                  ) : (
-                    <IconVideoOff aria-hidden="true" className="size-4" />
-                  )}
-                </button>
+            <div className="inline-flex items-center gap-3 rounded-full border border-neutral-200 bg-white/95 px-3 py-2 shadow-sm backdrop-blur-md">
+              <button
+                type="button"
+                onClick={toggleMic}
+                aria-label={micEnabled ? 'Mute microphone' : 'Unmute microphone'}
+                className={`flex size-10 cursor-pointer items-center justify-center rounded-full border transition-colors ${
+                  micEnabled
+                    ? 'border-neutral-200 bg-neutral-50 text-neutral-800 hover:bg-neutral-100'
+                    : 'border-red-200 bg-red-50 text-red-600'
+                }`}
+              >
+                {micEnabled ? (
+                  <IconMicrophone aria-hidden="true" className="size-4" />
+                ) : (
+                  <IconMicrophoneOff aria-hidden="true" className="size-4" />
+                )}
+              </button>
 
-                <button
-                  type="button"
-                  onClick={toggleMic}
-                  aria-label={micEnabled ? 'Mute microphone' : 'Unmute microphone'}
-                  className={`flex size-10 cursor-pointer items-center justify-center rounded-full border transition-colors ${
-                    micEnabled
-                      ? 'border-white/20 bg-white/10 text-white hover:bg-white/20'
-                      : 'border-red-400/40 bg-red-500/20 text-red-200'
-                  }`}
-                >
-                  {micEnabled ? (
-                    <IconMicrophone aria-hidden="true" className="size-4" />
-                  ) : (
-                    <IconMicrophoneOff aria-hidden="true" className="size-4" />
-                  )}
-                </button>
+              <button
+                type="button"
+                onClick={() => void toggleCamera()}
+                aria-label={cameraEnabled ? 'Turn off camera' : 'Turn on camera (optional)'}
+                className={`flex size-10 cursor-pointer items-center justify-center rounded-full border transition-colors ${
+                  cameraEnabled
+                    ? 'border-brand/30 bg-brand/10 text-brand'
+                    : 'border-neutral-200 bg-neutral-50 text-neutral-600 hover:bg-neutral-100'
+                }`}
+              >
+                {cameraEnabled ? (
+                  <IconVideo aria-hidden="true" className="size-4" />
+                ) : (
+                  <IconVideoOff aria-hidden="true" className="size-4" />
+                )}
+              </button>
 
-                {/* Live Audio Waveform */}
-                <div aria-hidden="true" className="flex h-8 items-center gap-1 px-2">
-                  {WAVE_BARS.map((height, idx) => (
-                    <motion.span
-                      key={idx}
-                      animate={
-                        isWaveActive
-                          ? { height: [6, height, 8, Math.max(8, height - 6)] }
-                          : { height: 6 }
-                      }
-                      transition={
-                        isWaveActive
-                          ? { duration: 0.55, repeat: Infinity, delay: idx * 0.05 }
-                          : { duration: 0.2 }
-                      }
-                      className="w-1 rounded-full bg-brand"
-                    />
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleEndInterview}
-                  aria-label="Stop interview"
-                  className="flex size-10 cursor-pointer items-center justify-center rounded-full bg-red-500 text-white transition-colors hover:bg-red-600"
-                >
-                  <IconPlayerStop aria-hidden="true" className="size-4" />
-                </button>
+              <div aria-hidden="true" className="flex h-8 items-center gap-1 px-2">
+                {WAVE_BARS.map((height, idx) => (
+                  <motion.span
+                    key={idx}
+                    animate={
+                      isWaveActive
+                        ? { height: [6, height, 8, Math.max(8, height - 6)] }
+                        : { height: 6 }
+                    }
+                    transition={
+                      isWaveActive
+                        ? { duration: 0.55, repeat: Infinity, delay: idx * 0.05 }
+                        : { duration: 0.2 }
+                    }
+                    className="w-1 rounded-full bg-brand"
+                  />
+                ))}
               </div>
+
+              <button
+                type="button"
+                onClick={handleEndInterview}
+                aria-label="Stop interview"
+                className="flex size-10 cursor-pointer items-center justify-center rounded-full bg-red-500 text-white transition-colors hover:bg-red-600"
+              >
+                <IconPlayerStop aria-hidden="true" className="size-4" />
+              </button>
             </div>
           )}
         </div>
       </section>
 
-      {/* Right: Live Transcript Panel */}
-      <aside className="flex min-h-[540px] flex-col justify-between rounded-3xl border border-neutral-200 bg-white p-5 lg:col-span-4">
+      {/* Right: Live Transcript & Answer Input */}
+      <aside className="flex min-h-[580px] flex-col justify-between rounded-3xl border border-neutral-200 bg-white p-5 lg:col-span-4">
         <div className="space-y-3">
           <div className="border-b border-neutral-200 pb-3">
             <h2 className="font-display text-base font-semibold text-neutral-900">
@@ -562,7 +583,7 @@ export function LiveInterviewRoom() {
             <p className="mt-0.5 font-mono text-xs text-neutral-500">
               {hasJoined
                 ? 'Auto-sends after 3s of silence'
-                : 'Questions & your spoken answers appear here'}
+                : 'Read Ace’s questions and type or speak your answers'}
             </p>
           </div>
 
@@ -572,7 +593,7 @@ export function LiveInterviewRoom() {
             </p>
           )}
 
-          <div className="max-h-[360px] space-y-2.5 overflow-y-auto pr-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="max-h-[400px] space-y-2.5 overflow-y-auto pr-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {turns.map((turn) => (
               <div
                 key={turn.id}
@@ -583,11 +604,20 @@ export function LiveInterviewRoom() {
                 }`}
               >
                 <span className="mb-0.5 block text-[10px] font-semibold text-neutral-500">
-                  {turn.speaker === 'Ace' ? 'Ace (Sarah)' : 'You'}
+                  {turn.speaker}
                 </span>
                 {turn.text}
               </div>
             ))}
+
+            {streamingReply && (
+              <div className="rounded-2xl border border-brand/20 bg-brand/[0.04] p-3 font-mono text-xs leading-5 text-neutral-900">
+                <span className="mb-0.5 block text-[10px] font-semibold text-brand">
+                  Ace
+                </span>
+                {streamingReply}
+              </div>
+            )}
 
             {(committedText || partialText) && (
               <div className="rounded-2xl border border-dashed border-neutral-300 bg-neutral-50/70 p-3 font-mono text-xs leading-5 text-neutral-700">
@@ -615,7 +645,7 @@ export function LiveInterviewRoom() {
             type="text"
             value={manualInput}
             onChange={(e) => setManualInput(e.target.value)}
-            placeholder="Type an answer..."
+            placeholder="Type your answer..."
             className="min-w-0 flex-1 rounded-xl border border-neutral-300 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-900 focus:border-brand focus:bg-white focus:outline-none"
           />
           <Button
