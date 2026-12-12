@@ -1,0 +1,140 @@
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [vector]
+}
+
+enum PlanTier {
+  FREE
+  PRO
+}
+
+enum AuthProvider {
+  EMAIL
+  GOOGLE
+  GITHUB
+}
+
+enum InterviewType {
+  RESUME_BASED
+  JOB_ROLE_BASED
+  RESUME_AND_JD_HYBRID
+  CUSTOM_INSTRUCTIONS
+  BEHAVIORAL
+  SYSTEM_DESIGN
+}
+
+enum InterviewStatus {
+  READY
+  IN_PROGRESS
+  EVALUATING
+  COMPLETED
+  FAILED
+}
+
+enum Speaker {
+  AI
+  CANDIDATE
+}
+
+model User {
+  id               String       @id @default(cuid())
+  clerkId          String       @unique
+  email            String       @unique
+  name             String?
+  imageUrl         String?
+  provider         AuthProvider @default(EMAIL)
+  plan             PlanTier     @default(FREE)
+  creditsBalance   Int          @default(500)
+  totalCreditsUsed Int          @default(0)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  resumes          Resume[]
+  interviews       Interview[]
+}
+
+model Resume {
+  id             String        @id @default(cuid())
+  userId         String
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fileName       String
+  storageKey     String?
+  fileUrl        String
+  fileSize       Int?
+  mimeType       String        @default("application/pdf")
+  rawText        String        @db.Text
+  structuredJson Json
+  fitScore       Int?
+  evalSummary    Json?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  chunks         ResumeChunk[]
+  interviews     Interview[]
+
+  @@index([userId])
+}
+
+model ResumeChunk {
+  id        String                      @id @default(cuid())
+  resumeId  String
+  resume    Resume                      @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+  section   String
+  content   String                      @db.Text
+  embedding Unsupported("vector(768)")?
+
+  @@index([resumeId])
+}
+
+model Interview {
+  id                  String          @id @default(cuid())
+  userId              String
+  user                User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resumeId            String?
+  resume              Resume?         @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+
+  type                InterviewType   @default(RESUME_BASED)
+  targetRole          String?
+  jobDesc             String?         @db.Text
+  customInstructions  String?         @db.Text
+  status              InterviewStatus @default(READY)
+
+  totalQuestions      Int             @default(0)
+  correctAnswersCount Int             @default(0)
+  overallScore        Int?
+  topicSummary        Json?
+  areasOfImprovement  String[]
+  strengths           String[]
+
+  createdAt           DateTime        @default(now())
+  completedAt         DateTime?
+  updatedAt           DateTime        @updatedAt
+
+  turns               InterviewTurn[]
+
+  @@index([userId, createdAt])
+}
+
+model InterviewTurn {
+  id             String    @id @default(cuid())
+  interviewId    String
+  interview      Interview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+  turnIndex      Int
+  speaker        Speaker
+  transcript     String    @db.Text
+
+  isCorrect      Boolean?
+  expectedAnswer String?   @db.Text
+  turnFeedback   String?   @db.Text
+
+  createdAt      DateTime  @default(now())
+
+  @@unique([interviewId, turnIndex])
+  @@index([interviewId])
+}
