@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { IconFileText, IconMicrophone, IconPlus, IconTrash } from '@tabler/icons-react'
+import { SkillBadge } from '@/components/dashboard/practice/skill-badge'
 import { Button } from '@/components/ui/button'
 import { InlineIcon } from '@/components/ui/inline-icon'
 import { useResumeStore, useResumes, type StoredResume } from '@/store/resume-store'
@@ -129,14 +130,9 @@ export function ResumesListSection() {
               </div>
 
               {resume.structuredJson?.skills && resume.structuredJson.skills.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
                   {resume.structuredJson.skills.slice(0, 6).map((skill) => (
-                    <span
-                      key={skill}
-                      className="rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-0.5 font-mono text-[11px] text-neutral-700"
-                    >
-                      {skill}
-                    </span>
+                    <SkillBadge key={skill} skill={skill} />
                   ))}
                 </div>
               )}

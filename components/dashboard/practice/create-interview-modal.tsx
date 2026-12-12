@@ -16,6 +16,7 @@ import { InlineIcon } from '@/components/ui/inline-icon'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { PdfUploader } from '@/components/dashboard/practice/pdf-uploader'
+import { SkillBadge } from '@/components/dashboard/practice/skill-badge'
 import type { ExtractedResumeData } from '@/components/dashboard/practice/extracted-resume-view'
 import { useResumes, type StoredResume } from '@/store/resume-store'
 
@@ -198,8 +199,8 @@ export function CreateInterviewModal({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 6 }}
             transition={{ duration: 0.22, ease: EASE_OUT }}
-            className={`relative z-10 max-h-[90vh] w-full overflow-y-auto overscroll-contain rounded-3xl border border-neutral-200 bg-white p-5 shadow-xl transition-[max-width] duration-200 sm:p-8 ${
-              step === 3 ? 'max-w-3xl' : 'max-w-xl'
+            className={`relative z-10 max-h-[90vh] w-full overflow-y-auto overscroll-contain rounded-3xl border border-neutral-200 bg-white p-6 shadow-xl transition-[max-width] duration-200 sm:p-8 ${
+              step === 3 ? 'max-w-4xl' : 'max-w-2xl'
             }`}
           >
             <div className="flex items-start justify-between gap-4">
@@ -401,22 +402,14 @@ export function CreateInterviewModal({
                           Skills & JD Match
                         </span>
                       </div>
-                      <div className="mt-3 flex flex-wrap gap-1.5">
-                        {activeExtracted.skills.map((skill) => {
-                          const isMatched = matchedSkills.includes(skill)
-                          return (
-                            <span
-                              key={skill}
-                              className={`rounded-full border px-2.5 py-0.5 font-mono text-[11px] ${
-                                isMatched
-                                  ? 'border-brand/30 bg-brand/10 font-medium text-brand'
-                                  : 'border-neutral-200 bg-white text-neutral-700'
-                              }`}
-                            >
-                              {skill}
-                            </span>
-                          )
-                        })}
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {activeExtracted.skills.map((skill) => (
+                          <SkillBadge
+                            key={skill}
+                            skill={skill}
+                            matched={matchedSkills.includes(skill)}
+                          />
+                        ))}
                       </div>
                     </div>
 
