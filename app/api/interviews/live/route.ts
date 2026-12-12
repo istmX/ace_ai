@@ -1,10 +1,18 @@
 import { auth } from '@clerk/nextjs/server'
 import { AIMessage, HumanMessage, SystemMessage } from '@langchain/core/messages'
 import { createChatModel } from '@/agent/llm'
-import { INTERVIEW_QUESTION_SYSTEM_PROMPT } from '@/agent/prompts'
+import {
+  INTERVIEW_QUESTION_HINGLISH_SYSTEM_PROMPT,
+  INTERVIEW_QUESTION_SYSTEM_PROMPT,
+} from '@/agent/prompts'
 import { retrieveRelevantChunks } from '@/agent/interviewer/retriever'
 import type { ExtractedResumeData } from '@/components/dashboard/practice/extracted-resume-view'
 import { getCachedJson, setCachedJson } from '@/lib/cache'
+import {
+  DEFAULT_DURATION_MINUTES,
+  DEFAULT_QUESTION_COUNT,
+  type InterviewLanguage,
+} from '@/lib/constants'
 import { prisma } from '@/lib/db'
 import { checkRateLimit, userRateLimiter } from '@/lib/rate-limiter'
 import { handleUserRouteError, isSameOrigin, jsonError } from '@/lib/user'
@@ -14,7 +22,37 @@ type TurnMessage = {
   content: string
 }
 
-const MAX_TURNS_PER_TOPIC = 2
+function buildPrioritizedTopics(
+  rawTopics: string[],
+  targetRole?: string,
+  jobDescription?: string,
+): string[] {
+  const roleText = `${targetRole ?? ''} ${jobDescription ?? ''}`.toLowerCase()
+  const keywords = roleText
+    .split(/[^a-z0-9+#.]+/)
+    .filter((w) => w.length >= 3)
+
+  const scored = rawTopics.map((topic, index) => {
+    const lower = topic.toLowerCase()
+    let hits = 0
+    for (const kw of keywords) {
+      if (lower.includes(kw)) hits += 1
+    }
+    return { topic, hits, index }
+  })
+
+  scored.sort((a, b) => b.hits - a.hits || a.index - b.index)
+
+  const roleTopic = targetRole?.trim()
+    ? `Role Core (${targetRole.trim()}): architecture, APIs, state & trade-offs`
+    : null
+
+  const result = scored.map((s) => s.topic)
+  if (roleTopic && !result.includes(roleTopic)) {
+    result.splice(Math.min(1, result.length), 0, roleTopic)
+  }
+  return result
+}
 
 async function getResumeTopics(resumeId: string): Promise<string[]> {
   const cacheKey = `ace:resume-topics:${resumeId}`
@@ -30,11 +68,11 @@ async function getResumeTopics(resumeId: string): Promise<string[]> {
   const topics = new Set<string>()
 
   if (structured) {
-    for (const project of structured.projects ?? []) {
-      if (project.name) topics.add(`Project: ${project.name}`)
-    }
     for (const exp of structured.experience ?? []) {
       if (exp.role && exp.company) topics.add(`Experience: ${exp.role} at ${exp.company}`)
+    }
+    for (const project of structured.projects ?? []) {
+      if (project.name) topics.add(`Project: ${project.name}`)
     }
     for (const skill of (structured.skills ?? []).slice(0, 6)) {
       if (skill) topics.add(`Skill: ${skill}`)
@@ -63,6 +101,12 @@ export async function POST(request: Request) {
       message?: string
       history?: TurnMessage[]
       resumeId?: string
+      targetRole?: string
+      interviewType?: string
+      jobDescription?: string
+      questionCount?: number
+      durationMinutes?: number
+      language?: InterviewLanguage
     } | null
 
     const message = body?.message?.trim()
@@ -70,32 +114,51 @@ export async function POST(request: Request) {
 
     const history = body?.history ?? []
     const turnCount = Math.floor(history.length / 2)
-    const topics = body?.resumeId ? await getResumeTopics(body.resumeId).catch(() => []) : []
+    const totalQuestions = Math.max(1, Math.min(20, body?.questionCount ?? DEFAULT_QUESTION_COUNT))
+    const durationMinutes = Math.max(1, Math.min(60, body?.durationMinutes ?? DEFAULT_DURATION_MINUTES))
+    const language: InterviewLanguage = body?.language === 'hinglish' ? 'hinglish' : 'english'
+    const maxTurnsPerTopic = totalQuestions <= 5 ? 1 : 2
 
-    // Rotate topics every MAX_TURNS_PER_TOPIC turns so the whole resume is covered
-    const topicIndex = topics.length > 0 ? Math.floor(turnCount / MAX_TURNS_PER_TOPIC) % topics.length : 0
-    const turnWithinTopic = turnCount % MAX_TURNS_PER_TOPIC
-    const activeTopic = topics[topicIndex] ?? null
+    const rawTopics = body?.resumeId ? await getResumeTopics(body.resumeId).catch(() => []) : []
+    const topics = buildPrioritizedTopics(rawTopics, body?.targetRole, body?.jobDescription)
+
+    // Rotate topics strictly so Ace covers the role, JD, and full resume instead of one project
+    const topicIndex = topics.length > 0 ? Math.floor(turnCount / maxTurnsPerTopic) % topics.length : 0
+    const turnWithinTopic = turnCount % maxTurnsPerTopic
+    const activeTopic = topics[topicIndex] ?? (body?.targetRole ? `Role: ${body.targetRole}` : null)
     const shouldPivot = topics.length > 1 && turnCount > 0 && turnWithinTopic === 0
 
     // On topic pivot, retrieve chunks for the NEW topic rather than the old answer
-    const retrievalQuery = shouldPivot && activeTopic ? activeTopic : message
+    const retrievalQuery = shouldPivot && activeTopic ? activeTopic : `${body?.targetRole ?? ''} ${message}`
     const resumeChunks = body?.resumeId
       ? await retrieveRelevantChunks(body.resumeId, retrievalQuery, 2).catch(() => [])
       : []
 
+    const sessionBrief = [
+      `Target Role: ${body?.targetRole || 'Software Engineer'}`,
+      `Interview Type: ${body?.interviewType || 'Technical'}`,
+      `Pacing: Question ${Math.min(turnCount + 1, totalQuestions)} of ${totalQuestions} (${durationMinutes}-min session)`,
+      body?.jobDescription ? `Job Description:\n${body.jobDescription.slice(0, 1200)}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n')
+
     const topicDirective = activeTopic
-      ? `\n\nTopic Control:\n- Full resume topics: ${topics.join(' | ')}\n- Current target topic: ${activeTopic}\n- Follow-up depth on current topic: ${turnWithinTopic}/${MAX_TURNS_PER_TOPIC}\n- ${
+      ? `Topic Control:\n- Topics: ${topics.join(' | ')}\n- Current target topic: ${activeTopic}\n- ${
           shouldPivot
-            ? `PIVOT NOW: Acknowledge briefly and switch to asking one focused question about "${activeTopic}". Do NOT ask another question about the previous project.`
-            : 'Ask ONE focused follow-up or clarifying question on the current topic.'
+            ? `PIVOT NOW: Switch cleanly to "${activeTopic}". Do NOT ask more questions about the previous project.`
+            : 'Ask ONE focused question aligned with the target role and current topic.'
         }`
       : ''
 
     const resumeContext =
       resumeChunks.length > 0
-        ? `\n\nRetrieved resume context:\n${resumeChunks.map((c) => c.content).join('\n---\n')}`
+        ? `Retrieved resume context:\n${resumeChunks.map((c) => c.content).join('\n---\n')}`
         : ''
+
+    const dynamicContext = [sessionBrief, topicDirective, resumeContext]
+      .filter(Boolean)
+      .join('\n\n')
 
     const historyMessages = history
       .slice(-8)
@@ -105,9 +168,16 @@ export async function POST(request: Request) {
           : new HumanMessage(item.content),
       )
 
+    const systemPrompt =
+      language === 'hinglish'
+        ? INTERVIEW_QUESTION_HINGLISH_SYSTEM_PROMPT
+        : INTERVIEW_QUESTION_SYSTEM_PROMPT
+
     const model = createChatModel({ temperature: 0.35 })
+    // Keep static systemPrompt first for prefix prompt caching
     const stream = await model.stream([
-      new SystemMessage(`${INTERVIEW_QUESTION_SYSTEM_PROMPT}${topicDirective}${resumeContext}`),
+      new SystemMessage(systemPrompt),
+      new SystemMessage(dynamicContext),
       ...historyMessages,
       new HumanMessage(message),
     ])
