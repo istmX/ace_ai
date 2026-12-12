@@ -90,7 +90,7 @@ export function PracticeSection() {
             <div className="relative z-10 [&>section]:bg-white/90">
               <DashboardEmptyState
                 icon={<IconMicrophone aria-hidden="true" />}
-                title="Create your first interview"
+                title="Create your interview"
                 description="Upload or pick a saved resume, add a job description, and start a tailored practice interview."
                 action={
                   <Button

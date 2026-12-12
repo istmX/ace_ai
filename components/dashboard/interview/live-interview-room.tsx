@@ -23,6 +23,10 @@ import {
   IconX,
 } from '@tabler/icons-react'
 import { Button } from '@/components/ui/button'
+import {
+  DASHBOARD_INSIGHTS_QUERY_KEY,
+  USER_INTERVIEWS_QUERY_KEY,
+} from '@/hooks/use-dashboard'
 import { useWebRtcMedia } from '@/hooks/use-webrtc'
 import {
   DEFAULT_DURATION_MINUTES,
@@ -84,23 +88,18 @@ export function LiveInterviewRoom() {
   const isStreamingAiRef = useRef(false)
   const micEnabledRef = useRef(true)
   const isPausedRef = useRef(false)
+  const hinglishCleanupRef = useRef<(() => void) | null>(null)
 
   const targetRole = setup?.targetRole ?? 'Software Engineer'
   const totalQuestions = setup?.questionCount ?? DEFAULT_QUESTION_COUNT
   const durationMinutes = setup?.durationMinutes ?? DEFAULT_DURATION_MINUTES
   const language: InterviewLanguage = setup?.language === 'hinglish' ? 'hinglish' : 'english'
-  const openingQuestion =
-    language === 'hinglish'
-      ? `Hi! Main Ace hoon. Chaliye quick introduction se start karte hain—${targetRole} role ke liye apna background aur key projects bataiye.`
-      : `Hi! I'm Ace. Let's start with a quick introduction—walk me through your background for ${targetRole}.`
 
   const [hasJoined, setHasJoined] = useState(false)
   const [isPaused, setIsPaused] = useState(false)
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [questionIndex, setQuestionIndex] = useState(1)
-  const [turns, setTurns] = useState<RoomTurn[]>([
-    { id: 'q-1', speaker: 'Ace', text: openingQuestion },
-  ])
+  const [turns, setTurns] = useState<RoomTurn[]>([])
   const [partialText, setPartialText] = useState('')
   const [committedText, setCommittedText] = useState('')
   const [manualInput, setManualInput] = useState('')
@@ -132,6 +131,7 @@ export function LiveInterviewRoom() {
       if (silenceTimerRef.current !== null) {
         window.clearTimeout(silenceTimerRef.current)
       }
+      hinglishCleanupRef.current?.()
     }
   }, [])
 
@@ -326,26 +326,174 @@ export function LiveInterviewRoom() {
     }
   }
 
+  async function requestAiOpening() {
+    isStreamingAiRef.current = true
+    setIsStreamingAi(true)
+    setStreamingReply('')
+    setErrorMessage(null)
+
+    try {
+      const response = await fetch('/api/interviews/live', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          isOpening: true,
+          resumeId: setup?.resumeId ?? undefined,
+          targetRole,
+          interviewType: setup?.interviewType,
+          jobDescription: setup?.jobDescription,
+          questionCount: totalQuestions,
+          durationMinutes,
+          language,
+        }),
+      })
+
+      if (!response.ok || !response.body) {
+        const err = (await response.json().catch(() => null)) as { error?: string } | null
+        throw new Error(err?.error ?? 'Unable to generate opening question')
+      }
+
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let reply = ''
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        reply += decoder.decode(value, { stream: true })
+        setStreamingReply(reply)
+      }
+
+      const finalReply = reply.trim()
+      setStreamingReply('')
+      if (finalReply) {
+        setTurns([{ id: 'q-1', speaker: 'Ace', text: finalReply }])
+        await speakAce(finalReply)
+      }
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Unable to start interview')
+    } finally {
+      isStreamingAiRef.current = false
+      setIsStreamingAi(false)
+      setStreamingReply('')
+    }
+  }
+
+  async function startHinglishWhisperLoop() {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    const audioCtx = new AudioContext()
+    const source = audioCtx.createMediaStreamSource(stream)
+    const analyser = audioCtx.createAnalyser()
+    analyser.fftSize = 512
+    source.connect(analyser)
+    const data = new Uint8Array(analyser.frequencyBinCount)
+
+    let chunks: BlobPart[] = []
+    let recorder = new MediaRecorder(stream)
+    let hasSpeech = false
+    let lastSpeechAt = Date.now()
+    let stopped = false
+
+    const startNewSegment = () => {
+      if (stopped) return
+      chunks = []
+      hasSpeech = false
+      recorder = new MediaRecorder(stream)
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data)
+      }
+      recorder.onstop = async () => {
+        const recorded = chunks
+        chunks = []
+        if (stopped || recorded.length === 0) return
+        const blob = new Blob(recorded, { type: recorder.mimeType || 'audio/webm' })
+        startNewSegment()
+        if (blob.size < 1200) return
+        try {
+          const formData = new FormData()
+          formData.append('audio', blob, 'speech.webm')
+          formData.append('language', 'hinglish')
+          const { data: sttData } = await axios.post<{ text: string }>('/api/voice/stt', formData)
+          const clean = stripFillerWords(sttData.text ?? '')
+          if (clean && micEnabledRef.current && !isPausedRef.current) {
+            void sendAnswerToAi(clean)
+          }
+        } catch {
+          // Ignore transient STT segment failure and continue listening
+        }
+      }
+      recorder.start(250)
+    }
+
+    startNewSegment()
+
+    const intervalId = window.setInterval(() => {
+      if (
+        stopped ||
+        !micEnabledRef.current ||
+        isPausedRef.current ||
+        isSpeakingRef.current ||
+        isStreamingAiRef.current
+      ) {
+        return
+      }
+      analyser.getByteTimeDomainData(data)
+      let sum = 0
+      for (let i = 0; i < data.length; i += 1) {
+        const v = (data[i]! - 128) / 128
+        sum += v * v
+      }
+      const rms = Math.sqrt(sum / data.length)
+      if (rms > 0.022) {
+        hasSpeech = true
+        lastSpeechAt = Date.now()
+        setPartialText('Listening...')
+      } else if (hasSpeech && Date.now() - lastSpeechAt >= SILENCE_AUTO_SEND_MS) {
+        hasSpeech = false
+        setPartialText('')
+        if (recorder.state === 'recording') {
+          recorder.stop()
+        }
+      }
+    }, 150)
+
+    hinglishCleanupRef.current = () => {
+      stopped = true
+      window.clearInterval(intervalId)
+      if (recorder.state === 'recording') recorder.stop()
+      stream.getTracks().forEach((t) => t.stop())
+      void audioCtx.close()
+    }
+  }
+
   async function handleJoinRoom() {
     setErrorMessage(null)
     setHasJoined(true)
     await startMic()
 
-    try {
-      const { data } = await axios.get<{ token: string }>('/api/voice/stt-token')
-      await scribe.connect({
-        token: data.token,
-        microphone: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      })
-    } catch (error) {
-      const msg =
-        error instanceof AxiosError
-          ? (error.response?.data as { error?: string } | undefined)?.error ?? error.message
-          : 'Could not connect live STT'
-      setErrorMessage(msg)
+    if (language === 'hinglish') {
+      try {
+        await startHinglishWhisperLoop()
+      } catch (error) {
+        setErrorMessage(error instanceof Error ? error.message : 'Could not start Hinglish mic')
+      }
+    } else {
+      try {
+        const { data } = await axios.get<{ token: string }>('/api/voice/stt-token')
+        await scribe.connect({
+          token: data.token,
+          microphone: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        })
+      } catch (error) {
+        const msg =
+          error instanceof AxiosError
+            ? (error.response?.data as { error?: string } | undefined)?.error ?? error.message
+            : 'Could not connect live STT'
+        setErrorMessage(msg)
+      }
     }
 
-    void speakAce(openingQuestion)
+    void requestAiOpening()
   }
 
   function handleToggleMic() {
@@ -374,6 +522,8 @@ export function LiveInterviewRoom() {
 
   async function handleEndInterview() {
     clearSilenceTimer()
+    hinglishCleanupRef.current?.()
+    hinglishCleanupRef.current = null
     scribe.disconnect()
     stopMedia()
     audioRef.current?.pause()
@@ -403,8 +553,8 @@ export function LiveInterviewRoom() {
       })
       clearSession()
 
-      void queryClient.invalidateQueries({ queryKey: ['interviews'] })
-      void queryClient.invalidateQueries({ queryKey: ['dashboard-insights'] })
+      void queryClient.invalidateQueries({ queryKey: USER_INTERVIEWS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: DASHBOARD_INSIGHTS_QUERY_KEY })
       void queryClient.invalidateQueries({ queryKey: ['user'] })
     } catch (error) {
       const msg =

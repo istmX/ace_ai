@@ -4,43 +4,58 @@ import {
   HumanMessage,
   SystemMessage,
 } from '@langchain/core/messages'
-import { ChatGoogleGenerativeAI } from '@langchain/google-genai'
+import type { BaseLanguageModelInput } from '@langchain/core/language_models/base'
+import type { Runnable } from '@langchain/core/runnables'
+import { ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings } from '@langchain/google-genai'
 import { ChatGroq } from '@langchain/groq'
+import { ChatMistralAI, MistralAIEmbeddings } from '@langchain/mistralai'
 import type { z } from 'zod'
 import { getCachedJson, setCachedJson } from '@/lib/cache'
 
 type StructuredModelOptions = {
   temperature?: number
   groqModel?: string
+  mistralModel?: string
   geminiModel?: string
 }
 
 const GROQ_COOLDOWN_KEY = 'ace:llm:groq:cooldown'
-const GROQ_COOLDOWN_SECONDS = 120
-let memoryGroqCooldownUntil = 0
+const GEMINI_COOLDOWN_KEY = 'ace:llm:gemini:cooldown'
+const COOLDOWN_SECONDS = 120
+const TARGET_EMBEDDING_DIMS = 768
 
-async function isGroqOnCooldown(): Promise<boolean> {
-  if (Date.now() < memoryGroqCooldownUntil) return true
-  const cached = await getCachedJson<{ until: number }>(GROQ_COOLDOWN_KEY).catch(() => null)
+let memoryGroqCooldownUntil = 0
+let memoryGeminiCooldownUntil = 0
+
+async function isProviderOnCooldown(provider: 'groq' | 'gemini'): Promise<boolean> {
+  const memUntil = provider === 'groq' ? memoryGroqCooldownUntil : memoryGeminiCooldownUntil
+  if (Date.now() < memUntil) return true
+
+  const key = provider === 'groq' ? GROQ_COOLDOWN_KEY : GEMINI_COOLDOWN_KEY
+  const cached = await getCachedJson<{ until: number }>(key).catch(() => null)
   if (cached && Date.now() < cached.until) {
-    memoryGroqCooldownUntil = cached.until
+    if (provider === 'groq') memoryGroqCooldownUntil = cached.until
+    else memoryGeminiCooldownUntil = cached.until
     return true
   }
   return false
 }
 
-async function markGroqCooldown(reason: unknown): Promise<void> {
-  const until = Date.now() + GROQ_COOLDOWN_SECONDS * 1000
-  memoryGroqCooldownUntil = until
+async function markProviderCooldown(provider: 'groq' | 'gemini', reason: unknown): Promise<void> {
+  const until = Date.now() + COOLDOWN_SECONDS * 1000
+  if (provider === 'groq') memoryGroqCooldownUntil = until
+  else memoryGeminiCooldownUntil = until
+
+  const key = provider === 'groq' ? GROQ_COOLDOWN_KEY : GEMINI_COOLDOWN_KEY
   const message = reason instanceof Error ? reason.message : String(reason)
-  console.warn(`[llm] Groq rate-limited or failed; cooling down ${GROQ_COOLDOWN_SECONDS}s:`, message)
-  await setCachedJson(GROQ_COOLDOWN_KEY, { until }, GROQ_COOLDOWN_SECONDS).catch(() => {})
+  console.warn(`[llm] ${provider} rate-limited/failed; cooling down ${COOLDOWN_SECONDS}s:`, message)
+  await setCachedJson(key, { until }, COOLDOWN_SECONDS).catch(() => {})
 }
 
 /**
- * Ensures at most one leading SystemMessage so Gemini never rejects consecutive system messages.
+ * Ensures at most one leading SystemMessage so Gemini/Mistral never reject consecutive system messages.
  */
-function normalizeMessagesForGemini(messages: BaseMessage[]): BaseMessage[] {
+function normalizeMessagesForProvider(messages: BaseMessage[]): BaseMessage[] {
   const systemParts: string[] = []
   const rest: BaseMessage[] = []
 
@@ -57,7 +72,6 @@ function normalizeMessagesForGemini(messages: BaseMessage[]): BaseMessage[] {
   if (systemParts.length > 0) {
     normalized.push(new SystemMessage(systemParts.join('\n\n')))
   }
-  // Gemini requires a user/human message before an assistant/AI message
   if (rest[0] instanceof AIMessage || rest[0]?.getType() === 'ai') {
     normalized.push(new HumanMessage('Continue the interview with the candidate.'))
   }
@@ -66,96 +80,209 @@ function normalizeMessagesForGemini(messages: BaseMessage[]): BaseMessage[] {
 }
 
 /**
- * Builds a structured-output LLM runnable with Groq as primary and Gemini as automatic fallback.
+ * Projects and L2-normalizes a vector to 768 dimensions for pgvector compatibility.
+ */
+function to768Dimensions(vector: number[]): number[] {
+  if (vector.length === TARGET_EMBEDDING_DIMS) return vector
+  const sliced = vector.slice(0, TARGET_EMBEDDING_DIMS)
+  while (sliced.length < TARGET_EMBEDDING_DIMS) {
+    sliced.push(0)
+  }
+  let normSq = 0
+  for (const v of sliced) normSq += v * v
+  const norm = Math.sqrt(normSq) || 1
+  return sliced.map((v) => v / norm)
+}
+
+/**
+ * Embeds multiple documents using Gemini Embedding 2 with automatic Mistral Embeddings fallback.
+ */
+export async function embedDocumentsWithFallback(texts: string[]): Promise<number[][]> {
+  if (texts.length === 0) return []
+
+  const geminiKey = process.env.GEMINI_API_KEY
+  const mistralKey = process.env.MISTRAL_API_KEY
+  const geminiCooled = await isProviderOnCooldown('gemini')
+
+  if (geminiKey && !geminiCooled) {
+    try {
+      const geminiEmbeddings = new GoogleGenerativeAIEmbeddings({
+        apiKey: geminiKey,
+        model: 'gemini-embedding-2',
+        outputDimensionality: TARGET_EMBEDDING_DIMS,
+      })
+      return await geminiEmbeddings.embedDocuments(texts)
+    } catch (error) {
+      await markProviderCooldown('gemini', error)
+    }
+  }
+
+  if (mistralKey) {
+    const mistralEmbeddings = new MistralAIEmbeddings({
+      apiKey: mistralKey,
+      model: 'mistral-embed',
+    })
+    const vectors = await mistralEmbeddings.embedDocuments(texts)
+    return vectors.map(to768Dimensions)
+  }
+
+  throw new Error('No working embedding provider available (check GEMINI_API_KEY or MISTRAL_API_KEY)')
+}
+
+/**
+ * Embeds a single search query using Gemini Embedding 2 with automatic Mistral Embeddings fallback.
+ */
+export async function embedQueryWithFallback(text: string): Promise<number[]> {
+  const geminiKey = process.env.GEMINI_API_KEY
+  const mistralKey = process.env.MISTRAL_API_KEY
+  const geminiCooled = await isProviderOnCooldown('gemini')
+
+  if (geminiKey && !geminiCooled) {
+    try {
+      const geminiEmbeddings = new GoogleGenerativeAIEmbeddings({
+        apiKey: geminiKey,
+        model: 'gemini-embedding-2',
+        outputDimensionality: TARGET_EMBEDDING_DIMS,
+      })
+      return await geminiEmbeddings.embedQuery(text)
+    } catch (error) {
+      await markProviderCooldown('gemini', error)
+    }
+  }
+
+  if (mistralKey) {
+    const mistralEmbeddings = new MistralAIEmbeddings({
+      apiKey: mistralKey,
+      model: 'mistral-embed',
+    })
+    const vec = await mistralEmbeddings.embedQuery(text)
+    return to768Dimensions(vec)
+  }
+
+  throw new Error('No working embedding provider available (check GEMINI_API_KEY or MISTRAL_API_KEY)')
+}
+
+/**
+ * Builds a structured-output LLM runnable: Groq primary -> Mistral fallback -> Gemini last resort.
  */
 export function createStructuredModel<T extends z.ZodTypeAny>(
   schema: T,
   options: StructuredModelOptions = {},
-) {
-  const geminiApiKey = process.env.GEMINI_API_KEY
-  if (!geminiApiKey) {
-    throw new Error('GEMINI_API_KEY environment variable is not set')
-  }
-
+): Runnable<BaseLanguageModelInput, z.infer<T>> {
   const temperature = options.temperature ?? 0
-  const geminiFallback = new ChatGoogleGenerativeAI({
-    apiKey: geminiApiKey,
-    model: options.geminiModel ?? 'gemini-3-flash-preview',
-    temperature,
-  }).withStructuredOutput(schema)
+  const candidates: Array<Runnable<BaseLanguageModelInput, z.infer<T>>> = []
 
-  const groqApiKey = process.env.GROQ_API_KEY
-  if (!groqApiKey || Date.now() < memoryGroqCooldownUntil) {
-    return geminiFallback
+  const groqKey = process.env.GROQ_API_KEY
+  if (groqKey && Date.now() >= memoryGroqCooldownUntil) {
+    candidates.push(
+      new ChatGroq({
+        apiKey: groqKey,
+        model: options.groqModel ?? 'llama-3.3-70b-versatile',
+        temperature,
+      }).withStructuredOutput(schema) as unknown as Runnable<BaseLanguageModelInput, z.infer<T>>,
+    )
   }
 
-  const groqPrimary = new ChatGroq({
-    apiKey: groqApiKey,
-    model: options.groqModel ?? 'llama-3.3-70b-versatile',
-    temperature,
-  }).withStructuredOutput(schema)
+  const mistralKey = process.env.MISTRAL_API_KEY
+  if (mistralKey) {
+    candidates.push(
+      new ChatMistralAI({
+        apiKey: mistralKey,
+        model: options.mistralModel ?? 'mistral-large-latest',
+        temperature,
+      }).withStructuredOutput(schema) as unknown as Runnable<BaseLanguageModelInput, z.infer<T>>,
+    )
+  }
 
-  return groqPrimary.withFallbacks([geminiFallback])
+  const geminiKey = process.env.GEMINI_API_KEY
+  if (geminiKey && Date.now() >= memoryGeminiCooldownUntil) {
+    candidates.push(
+      new ChatGoogleGenerativeAI({
+        apiKey: geminiKey,
+        model: options.geminiModel ?? 'gemini-3-flash-preview',
+        temperature,
+      }).withStructuredOutput(schema) as unknown as Runnable<BaseLanguageModelInput, z.infer<T>>,
+    )
+  }
+
+  if (candidates.length === 0) {
+    throw new Error('No LLM API key configured (GROQ_API_KEY, MISTRAL_API_KEY, or GEMINI_API_KEY)')
+  }
+
+  const [primary, ...fallbacks] = candidates
+  return fallbacks.length > 0 ? primary.withFallbacks(fallbacks) : primary
 }
 
 /**
- * Builds a plain text chat LLM runnable with Groq as primary and Gemini as automatic fallback.
+ * Builds a plain text chat LLM runnable: Groq primary -> Mistral fallback -> Gemini last resort.
  */
 export function createChatModel(options: StructuredModelOptions = {}) {
-  const geminiApiKey = process.env.GEMINI_API_KEY
-  if (!geminiApiKey) {
-    throw new Error('GEMINI_API_KEY environment variable is not set')
-  }
-
   const temperature = options.temperature ?? 0.3
-  const geminiFallback = new ChatGoogleGenerativeAI({
-    apiKey: geminiApiKey,
-    model: options.geminiModel ?? 'gemini-3-flash-preview',
-    temperature,
-  })
+  const candidates: Array<ChatGroq | ChatMistralAI | ChatGoogleGenerativeAI> = []
 
-  const groqApiKey = process.env.GROQ_API_KEY
-  if (!groqApiKey || Date.now() < memoryGroqCooldownUntil) {
-    return geminiFallback
+  const groqKey = process.env.GROQ_API_KEY
+  if (groqKey && Date.now() >= memoryGroqCooldownUntil) {
+    candidates.push(
+      new ChatGroq({
+        apiKey: groqKey,
+        model: options.groqModel ?? 'llama-3.3-70b-versatile',
+        temperature,
+      }),
+    )
   }
 
-  const groqPrimary = new ChatGroq({
-    apiKey: groqApiKey,
-    model: options.groqModel ?? 'llama-3.3-70b-versatile',
-    temperature,
-  })
+  const mistralKey = process.env.MISTRAL_API_KEY
+  if (mistralKey) {
+    candidates.push(
+      new ChatMistralAI({
+        apiKey: mistralKey,
+        model: options.mistralModel ?? 'mistral-large-latest',
+        temperature,
+      }),
+    )
+  }
 
-  return groqPrimary.withFallbacks([geminiFallback])
+  const geminiKey = process.env.GEMINI_API_KEY
+  if (geminiKey && Date.now() >= memoryGeminiCooldownUntil) {
+    candidates.push(
+      new ChatGoogleGenerativeAI({
+        apiKey: geminiKey,
+        model: options.geminiModel ?? 'gemini-3-flash-preview',
+        temperature,
+      }),
+    )
+  }
+
+  if (candidates.length === 0) {
+    throw new Error('No LLM API key configured (GROQ_API_KEY, MISTRAL_API_KEY, or GEMINI_API_KEY)')
+  }
+
+  const [primary, ...fallbacks] = candidates
+  return fallbacks.length > 0 ? primary.withFallbacks(fallbacks as never) : primary
 }
 
 /**
- * Streams chat tokens with explicit Groq -> Gemini fallback, cooldown circuit breaker,
- * and full context normalization so the second provider receives the entire session state.
+ * Streams chat tokens with Groq -> Mistral -> Gemini fallback, cooldown circuit breaker,
+ * and full context normalization so the fallback provider receives the entire session state.
  */
 export async function* streamChatWithFallback(
   messages: BaseMessage[],
   options: StructuredModelOptions = {},
 ): AsyncGenerator<string> {
-  const geminiApiKey = process.env.GEMINI_API_KEY
-  if (!geminiApiKey) {
-    throw new Error('GEMINI_API_KEY environment variable is not set')
-  }
-
   const temperature = options.temperature ?? 0.35
-  const groqApiKey = process.env.GROQ_API_KEY
-  const onCooldown = await isGroqOnCooldown()
+  const groqKey = process.env.GROQ_API_KEY
+  const mistralKey = process.env.MISTRAL_API_KEY
+  const geminiKey = process.env.GEMINI_API_KEY
 
-  if (groqApiKey && !onCooldown) {
+  if (groqKey && !(await isProviderOnCooldown('groq'))) {
     try {
       const groqModel = new ChatGroq({
-        apiKey: groqApiKey,
+        apiKey: groqKey,
         model: options.groqModel ?? 'llama-3.3-70b-versatile',
         temperature,
       })
-
       const stream = await groqModel.stream(messages)
       let yieldedAny = false
-
       for await (const chunk of stream) {
         const text = typeof chunk.content === 'string' ? chunk.content : ''
         if (text) {
@@ -163,67 +290,115 @@ export async function* streamChatWithFallback(
           yield text
         }
       }
-
       if (yieldedAny) return
     } catch (error) {
-      await markGroqCooldown(error)
+      await markProviderCooldown('groq', error)
     }
   }
 
-  const geminiModel = new ChatGoogleGenerativeAI({
-    apiKey: geminiApiKey,
-    model: options.geminiModel ?? 'gemini-3-flash-preview',
-    temperature,
-  })
+  const normalizedMessages = normalizeMessagesForProvider(messages)
 
-  const geminiMessages = normalizeMessagesForGemini(messages)
-  const fallbackStream = await geminiModel.stream(geminiMessages)
-
-  for await (const chunk of fallbackStream) {
-    const text = typeof chunk.content === 'string' ? chunk.content : ''
-    if (text) {
-      yield text
+  if (mistralKey) {
+    try {
+      const mistralModel = new ChatMistralAI({
+        apiKey: mistralKey,
+        model: options.mistralModel ?? 'mistral-large-latest',
+        temperature,
+      })
+      const mistralStream = await mistralModel.stream(normalizedMessages)
+      let yieldedAny = false
+      for await (const chunk of mistralStream) {
+        const text = typeof chunk.content === 'string' ? chunk.content : ''
+        if (text) {
+          yieldedAny = true
+          yield text
+        }
+      }
+      if (yieldedAny) return
+    } catch (error) {
+      console.warn('[llm] Mistral stream failed, checking Gemini fallback:', error)
     }
   }
+
+  if (geminiKey && !(await isProviderOnCooldown('gemini'))) {
+    try {
+      const geminiModel = new ChatGoogleGenerativeAI({
+        apiKey: geminiKey,
+        model: options.geminiModel ?? 'gemini-3-flash-preview',
+        temperature,
+      })
+      const fallbackStream = await geminiModel.stream(normalizedMessages)
+      for await (const chunk of fallbackStream) {
+        const text = typeof chunk.content === 'string' ? chunk.content : ''
+        if (text) yield text
+      }
+      return
+    } catch (error) {
+      await markProviderCooldown('gemini', error)
+      throw error
+    }
+  }
+
+  throw new Error('All configured LLM providers are currently unavailable or rate-limited.')
 }
 
 /**
- * Invokes a structured-output LLM with explicit Groq -> Gemini fallback and cooldown circuit breaker.
+ * Invokes a structured-output LLM with Groq -> Mistral -> Gemini fallback and cooldown circuit breaker.
  */
 export async function invokeStructuredWithFallback<T extends z.ZodTypeAny>(
   schema: T,
   messages: BaseMessage[],
   options: StructuredModelOptions = {},
 ): Promise<z.infer<T>> {
-  const geminiApiKey = process.env.GEMINI_API_KEY
-  if (!geminiApiKey) {
-    throw new Error('GEMINI_API_KEY environment variable is not set')
-  }
-
   const temperature = options.temperature ?? 0
-  const groqApiKey = process.env.GROQ_API_KEY
-  const onCooldown = await isGroqOnCooldown()
+  const groqKey = process.env.GROQ_API_KEY
+  const mistralKey = process.env.MISTRAL_API_KEY
+  const geminiKey = process.env.GEMINI_API_KEY
 
-  if (groqApiKey && !onCooldown) {
+  if (groqKey && !(await isProviderOnCooldown('groq'))) {
     try {
       const groqModel = new ChatGroq({
-        apiKey: groqApiKey,
+        apiKey: groqKey,
         model: options.groqModel ?? 'llama-3.3-70b-versatile',
         temperature,
       }).withStructuredOutput(schema)
       const result = await groqModel.invoke(messages)
       return schema.parse(result)
     } catch (error) {
-      await markGroqCooldown(error)
+      await markProviderCooldown('groq', error)
     }
   }
 
-  const geminiModel = new ChatGoogleGenerativeAI({
-    apiKey: geminiApiKey,
-    model: options.geminiModel ?? 'gemini-3-flash-preview',
-    temperature,
-  }).withStructuredOutput(schema)
+  const normalizedMessages = normalizeMessagesForProvider(messages)
 
-  const geminiResult = await geminiModel.invoke(normalizeMessagesForGemini(messages))
-  return schema.parse(geminiResult)
+  if (mistralKey) {
+    try {
+      const mistralModel = new ChatMistralAI({
+        apiKey: mistralKey,
+        model: options.mistralModel ?? 'mistral-large-latest',
+        temperature,
+      }).withStructuredOutput(schema)
+      const mistralResult = await mistralModel.invoke(normalizedMessages)
+      return schema.parse(mistralResult)
+    } catch (error) {
+      console.warn('[llm] Mistral structured invoke failed, checking Gemini fallback:', error)
+    }
+  }
+
+  if (geminiKey && !(await isProviderOnCooldown('gemini'))) {
+    try {
+      const geminiModel = new ChatGoogleGenerativeAI({
+        apiKey: geminiKey,
+        model: options.geminiModel ?? 'gemini-3-flash-preview',
+        temperature,
+      }).withStructuredOutput(schema)
+      const geminiResult = await geminiModel.invoke(normalizedMessages)
+      return schema.parse(geminiResult)
+    } catch (error) {
+      await markProviderCooldown('gemini', error)
+      throw error
+    }
+  }
+
+  throw new Error('All configured LLM providers are currently unavailable or rate-limited.')
 }

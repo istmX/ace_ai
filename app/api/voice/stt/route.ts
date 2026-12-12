@@ -30,7 +30,10 @@ export async function POST(request: Request) {
       return jsonError('audio must be between 1 byte and 15 MB', 400)
     }
 
-    const result = await transcribeAudio(audio)
+    const rawLang = formData?.get('language')
+    const language = rawLang === 'hinglish' ? 'hinglish' : 'english'
+
+    const result = await transcribeAudio(audio, language)
     return Response.json(result, { headers: noStoreHeaders })
   } catch (error) {
     return handleUserRouteError(error, 'transcribe audio')
