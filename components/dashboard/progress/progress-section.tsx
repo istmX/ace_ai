@@ -1,18 +1,36 @@
 'use client'
 
 import { IconArrowUpRight, IconChartBar, IconTargetArrow } from '@tabler/icons-react'
+import { ScoreTrendChart, TopicBarChart } from '@/components/dashboard/charts/score-charts'
 import { InlineIcon } from '@/components/ui/inline-icon'
-
-const TOPIC_SCORES = [
-  { topic: 'AI / RAG Architecture', previous: 68, current: 86 },
-  { topic: 'Frontend & WebGL Systems', previous: 74, current: 88 },
-  { topic: 'Backend & Database Design', previous: 65, current: 79 },
-  { topic: 'Communication & Conciseness', previous: 71, current: 83 },
-]
+import { useDashboardInsights } from '@/hooks/use-dashboard'
 
 export function ProgressSection() {
+  const { data, isPending, error } = useDashboardInsights()
+
+  if (isPending && !data) {
+    return (
+      <div className="space-y-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="h-28 animate-pulse rounded-3xl border border-neutral-200 bg-white/80" />
+          ))}
+        </div>
+        <div className="h-64 animate-pulse rounded-3xl border border-neutral-200 bg-white/80" />
+      </div>
+    )
+  }
+
+  const summary = data?.summary
+
   return (
     <div className="space-y-6">
+      {error && (
+        <p role="alert" className="font-mono text-xs text-red-600">
+          {error instanceof Error ? error.message : 'Unable to load progress'}
+        </p>
+      )}
+
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <section className="rounded-3xl border border-neutral-200 bg-white p-5 sm:p-6">
           <div className="flex items-center justify-between">
@@ -22,76 +40,72 @@ export function ProgressSection() {
             </InlineIcon>
           </div>
           <p className="mt-3 font-display text-3xl font-semibold tabular-nums text-neutral-900">
-            84<span className="text-base font-normal text-neutral-500">/100</span>
+            {summary?.latestScore !== null && summary?.latestScore !== undefined
+              ? summary.latestScore
+              : '—'}
+            <span className="text-base font-normal text-neutral-500">/100</span>
           </p>
-          <p className="mt-1 inline-flex items-center gap-1 font-mono text-xs font-medium text-emerald-700">
-            <IconArrowUpRight aria-hidden="true" className="size-3.5" />
-            +14 pts from last interview
+          <p className="mt-1 inline-flex items-center gap-1 font-mono text-xs font-medium text-neutral-600">
+            {summary?.scoreDelta !== null && summary?.scoreDelta !== undefined ? (
+              <span className={summary.scoreDelta >= 0 ? 'text-emerald-700' : 'text-red-600'}>
+                <IconArrowUpRight aria-hidden="true" className="mr-0.5 inline size-3.5" />
+                {summary.scoreDelta >= 0 ? `+${summary.scoreDelta}` : summary.scoreDelta} pts vs last
+              </span>
+            ) : (
+              'Complete 2+ sessions to compare'
+            )}
           </p>
         </section>
 
         <section className="rounded-3xl border border-neutral-200 bg-white p-5 sm:p-6">
           <div className="flex items-center justify-between">
-            <span className="font-mono text-xs text-neutral-600">JD alignment</span>
+            <span className="font-mono text-xs text-neutral-600">Average score</span>
             <InlineIcon color="var(--brand-primary)" className="mx-0 size-7 rounded-lg">
               <IconTargetArrow aria-hidden="true" className="size-4" />
             </InlineIcon>
           </div>
           <p className="mt-3 font-display text-3xl font-semibold tabular-nums text-neutral-900">
-            88%
+            {summary?.averageScore !== null && summary?.averageScore !== undefined
+              ? `${summary.averageScore}%`
+              : '—'}
           </p>
           <p className="mt-1 font-mono text-xs text-neutral-600">
-            +6% better coverage vs prior session
+            {summary?.completedInterviews ?? 0} completed interview(s)
           </p>
         </section>
 
         <section className="rounded-3xl border border-neutral-200 bg-white p-5 sm:p-6">
-          <span className="font-mono text-xs text-neutral-600">Sessions completed</span>
+          <span className="font-mono text-xs text-neutral-600">Questions answered</span>
           <p className="mt-3 font-display text-3xl font-semibold tabular-nums text-neutral-900">
-            2
+            {summary?.totalQuestions ?? 0}
           </p>
           <p className="mt-1 font-mono text-xs text-neutral-600">
-            14 questions answered · 11 strong
+            {summary?.correctAnswers ?? 0} strong · {summary?.resumeCount ?? 0} resume(s)
           </p>
         </section>
       </div>
 
-      <section className="rounded-3xl border border-neutral-200 bg-white p-5 sm:p-8">
-        <h2 className="font-display text-lg font-semibold text-neutral-900">
-          Topic improvement breakdown
-        </h2>
-        <p className="mt-1 font-mono text-xs text-neutral-600">
-          Compares your latest interview against your previous session across core areas.
-        </p>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <section className="rounded-3xl border border-neutral-200 bg-white p-5 sm:p-6 lg:col-span-7">
+          <h2 className="font-display text-lg font-semibold text-neutral-900">
+            Score progression
+          </h2>
+          <p className="mt-1 mb-4 font-mono text-xs text-neutral-600">
+            Session-by-session performance across completed interviews.
+          </p>
+          <ScoreTrendChart data={data?.scoreHistory ?? []} />
+        </section>
 
-        <div className="mt-6 space-y-5">
-          {TOPIC_SCORES.map((row) => {
-            const delta = row.current - row.previous
-            return (
-              <div key={row.topic} className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-display text-sm font-medium text-neutral-900">
-                    {row.topic}
-                  </span>
-                  <div className="flex items-center gap-2 font-mono text-xs tabular-nums">
-                    <span className="text-neutral-500">Prev {row.previous}%</span>
-                    <span className="font-semibold text-neutral-900">Now {row.current}%</span>
-                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                      +{delta}%
-                    </span>
-                  </div>
-                </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-neutral-100">
-                  <div
-                    className="h-full rounded-full bg-brand"
-                    style={{ width: `${row.current}%` }}
-                  />
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      </section>
+        <section className="rounded-3xl border border-neutral-200 bg-white p-5 sm:p-6 lg:col-span-5">
+          <h2 className="font-display text-lg font-semibold text-neutral-900">
+            Interview type breakdown
+          </h2>
+          <p className="mt-1 mb-4 font-mono text-xs text-neutral-600">
+            Average score grouped by interview format.
+          </p>
+          <TopicBarChart data={data?.typeBreakdown ?? []} />
+        </section>
+      </div>
     </div>
   )
 }

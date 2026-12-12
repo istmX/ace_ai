@@ -96,7 +96,7 @@ export default function DashboardSidebar() {
           </button>
         </SidebarHeader>
 
-        <SidebarContent>
+        <SidebarContent className="[scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <SidebarGroup>
             <SidebarGroupLabel>Workspace</SidebarGroupLabel>
             <SidebarGroupContent>
@@ -125,14 +125,16 @@ export default function DashboardSidebar() {
                           isActive={activeSection === section.id}
                           tooltip={section.label}
                           size="lg"
-                          className="relative data-active:bg-transparent"
+                          className={`relative data-active:bg-transparent ${
+                            activeSection === section.id ? 'text-white hover:text-white' : ''
+                          }`}
                         >
                           {activeSection === section.id && (
                             <motion.span
                               layoutId={`dashboard-sidebar-active-${activeIndicatorId}`}
                               aria-hidden="true"
                               transition={{ type: 'spring', stiffness: 480, damping: 38 }}
-                              className="absolute inset-0 rounded-xl bg-sidebar-accent"
+                              className="absolute inset-0 rounded-xl border border-[color:color-mix(in_oklab,var(--brand-primary)_78%,black)] bg-[linear-gradient(to_bottom,color-mix(in_oklab,var(--brand-primary)_86%,white),var(--brand-primary))] shadow-[inset_0_0_0_1.5px_var(--effect-white-24),inset_0_3px_0_var(--effect-white-10)]"
                             />
                           )}
                           <span aria-hidden="true" className="relative">

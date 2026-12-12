@@ -1,51 +1,12 @@
 'use client'
 
-import { useState } from 'react'
 import Link from 'next/link'
 import { IconFileText, IconMicrophone, IconPlus, IconTrash } from '@tabler/icons-react'
 import { SkillBadge } from '@/components/dashboard/practice/skill-badge'
 import { Button } from '@/components/ui/button'
 import { InlineIcon } from '@/components/ui/inline-icon'
-import { useResumeStore, useResumes, type StoredResume } from '@/store/resume-store'
-
-const INITIAL_DEMO_RESUMES: StoredResume[] = [
-  {
-    id: 'demo-resume-1',
-    userId: 'demo-user',
-    fileName: 'Aryan – Resume.pdf',
-    storageKey: 'resumes/demo/aryan-resume.pdf',
-    fileUrl: '',
-    fileSize: 89680,
-    createdAt: '2026-12-10T10:00:00.000Z',
-    structuredJson: {
-      skills: ['TypeScript', 'Next.js', 'React', 'LangGraph', 'PostgreSQL', 'WebGL'],
-      experience: [],
-      projects: [
-        { name: 'istmX UI', description: '5,000+ downloads component & shader library.' },
-      ],
-      education: [
-        { degree: 'B.Tech CSE', institution: 'Engineering University', year: '2023–2027' },
-      ],
-    },
-  },
-  {
-    id: 'demo-resume-2',
-    userId: 'demo-user',
-    fileName: 'Aryan – Backend AI Resume.pdf',
-    storageKey: 'resumes/demo/aryan-backend.pdf',
-    fileUrl: '',
-    fileSize: 74210,
-    createdAt: '2026-12-08T14:30:00.000Z',
-    structuredJson: {
-      skills: ['Node.js', 'Python', 'pgvector', 'Redis', 'ElevenLabs', 'Groq'],
-      experience: [],
-      projects: [
-        { name: 'Ace AI', description: 'Voice-first AI interview preparation platform.' },
-      ],
-      education: [],
-    },
-  },
-]
+import { useDeleteResume, useUserResumes } from '@/hooks/use-resumes'
+import { useResumes } from '@/store/resume-store'
 
 function formatBytes(bytes: number | null): string {
   if (!bytes) return 'PDF'
@@ -54,18 +15,18 @@ function formatBytes(bytes: number | null): string {
 }
 
 export function ResumesListSection() {
-  const storeResumes = useResumes()
-  const removeFromStore = useResumeStore((s) => s.removeResume)
-  const [localResumes, setLocalResumes] = useState<StoredResume[]>(INITIAL_DEMO_RESUMES)
+  const { isPending, error } = useUserResumes()
+  const resumes = useResumes()
+  const deleteMutation = useDeleteResume()
 
-  const items = storeResumes.length > 0 ? storeResumes : localResumes
-
-  function handleDelete(id: string) {
-    if (storeResumes.length > 0) {
-      removeFromStore(id)
-      return
-    }
-    setLocalResumes((prev) => prev.filter((item) => item.id !== id))
+  if (isPending && resumes.length === 0) {
+    return (
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        {[1, 2].map((n) => (
+          <div key={n} className="h-44 animate-pulse rounded-3xl border border-neutral-200 bg-white/80" />
+        ))}
+      </div>
+    )
   }
 
   return (
@@ -73,10 +34,10 @@ export function ResumesListSection() {
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-neutral-200 bg-white p-5 sm:p-6">
         <div>
           <h2 className="font-display text-lg font-semibold text-neutral-900">
-            Saved resumes ({items.length})
+            Saved resumes ({resumes.length})
           </h2>
           <p className="mt-1 font-mono text-xs text-neutral-600">
-            Reuse any saved resume in Practice interview or remove older versions.
+            Reuse any saved resume in Practice interview or delete older versions from Neon.
           </p>
         </div>
         <Link href="/dashboard/practice">
@@ -87,18 +48,24 @@ export function ResumesListSection() {
         </Link>
       </div>
 
-      {items.length === 0 ? (
+      {error && (
+        <p role="alert" className="font-mono text-xs text-red-600">
+          {error instanceof Error ? error.message : 'Unable to load resumes'}
+        </p>
+      )}
+
+      {resumes.length === 0 ? (
         <section className="rounded-3xl border border-neutral-200 bg-white p-8 text-center">
           <p className="font-display text-lg font-semibold text-neutral-900">
-            No saved resumes
+            No saved resumes yet
           </p>
           <p className="mt-1.5 font-mono text-xs text-neutral-600">
-            Upload a PDF resume in Practice interview to add it here.
+            Upload a PDF resume in Practice interview or /resume to save it here.
           </p>
         </section>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {items.map((resume) => (
+          {resumes.map((resume) => (
             <article
               key={resume.id}
               className="flex min-w-0 flex-col justify-between gap-4 rounded-3xl border border-neutral-200 bg-white p-5 sm:p-6"
@@ -121,9 +88,10 @@ export function ResumesListSection() {
 
                 <button
                   type="button"
-                  onClick={() => handleDelete(resume.id)}
+                  disabled={deleteMutation.isPending}
+                  onClick={() => deleteMutation.mutate(resume.id)}
                   aria-label={`Delete ${resume.fileName}`}
-                  className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl text-neutral-500 transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 focus-visible:outline-focus"
+                  className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl text-neutral-500 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-focus"
                 >
                   <IconTrash aria-hidden="true" className="size-4" />
                 </button>

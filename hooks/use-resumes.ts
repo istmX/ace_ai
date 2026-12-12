@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '@clerk/nextjs'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { fetchUserResumes, uploadResumePdf } from '@/lib/api/resume'
+import { deleteResume, fetchUserResumes, uploadResumePdf } from '@/lib/api/resume'
 import { useResumeStore } from '@/store/resume-store'
 
 export const USER_RESUMES_QUERY_KEY = ['user-resumes'] as const
@@ -53,4 +53,17 @@ export function useUploadResume() {
     ...mutation,
     uploadPercent,
   }
+}
+
+export function useDeleteResume() {
+  const queryClient = useQueryClient()
+  const removeResume = useResumeStore((s) => s.removeResume)
+
+  return useMutation({
+    mutationFn: deleteResume,
+    onSuccess: ({ deletedId }) => {
+      removeResume(deletedId)
+      void queryClient.invalidateQueries({ queryKey: USER_RESUMES_QUERY_KEY })
+    },
+  })
 }

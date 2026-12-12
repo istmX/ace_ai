@@ -3,72 +3,45 @@
 import { useState } from 'react'
 import { IconMessageDots } from '@tabler/icons-react'
 import { InlineIcon } from '@/components/ui/inline-icon'
-
-type TranscriptTurn = {
-  speaker: 'Ace (Sarah)' | 'You'
-  text: string
-  feedback?: string
-}
-
-type TranscriptSession = {
-  id: string
-  title: string
-  date: string
-  turns: TranscriptTurn[]
-}
-
-const DEMO_TRANSCRIPTS: TranscriptSession[] = [
-  {
-    id: 'tr-1',
-    title: 'Full-Stack AI Engineer · Resume + JD Hybrid',
-    date: 'Dec 12, 2026',
-    turns: [
-      {
-        speaker: 'Ace (Sarah)',
-        text: 'Hi Aryan, I saw your work on istmX UI and Ace AI. Walk me through how you structured the source-first CLI distribution.',
-      },
-      {
-        speaker: 'You',
-        text: 'I used a source-first model where the CLI copies component and shader files directly into the user codebase and checks existing dependencies before installing.',
-        feedback: 'Clear explanation of distribution trade-offs and dependency checks.',
-      },
-      {
-        speaker: 'Ace (Sarah)',
-        text: 'Shifting to Ace AI, how did you reduce voice-to-AI latency during live interviews?',
-      },
-      {
-        speaker: 'You',
-        text: 'We stream microphone audio directly to ElevenLabs Scribe v3 Live, strip fillers, pre-embed speech chunks, and stream Groq tokens back to Sarah TTS.',
-        feedback: 'Strong end-to-end systems reasoning.',
-      },
-    ],
-  },
-  {
-    id: 'tr-2',
-    title: 'Frontend Systems Engineer · System Design',
-    date: 'Dec 10, 2026',
-    turns: [
-      {
-        speaker: 'Ace (Sarah)',
-        text: 'How do you prevent layout shift and maintain 60fps when animating interactive modals?',
-      },
-      {
-        speaker: 'You',
-        text: 'Animate only transform and opacity on GPU-composited layers and keep scroll contained inside overlays.',
-        feedback: 'Good answer; next time mention reduced-motion handling as well.',
-      },
-    ],
-  },
-]
+import { useDashboardInsights } from '@/hooks/use-dashboard'
 
 export function TranscriptionsSection() {
-  const [selectedId, setSelectedId] = useState(DEMO_TRANSCRIPTS[0]!.id)
-  const active = DEMO_TRANSCRIPTS.find((s) => s.id === selectedId) ?? DEMO_TRANSCRIPTS[0]!
+  const { data, isPending, error } = useDashboardInsights()
+  const transcripts = data?.transcripts ?? []
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+
+  if (isPending && !data) {
+    return <div className="h-64 animate-pulse rounded-3xl border border-neutral-200 bg-white/80" />
+  }
+
+  if (error) {
+    return (
+      <p role="alert" className="font-mono text-xs text-red-600">
+        {error instanceof Error ? error.message : 'Unable to load transcripts'}
+      </p>
+    )
+  }
+
+  if (transcripts.length === 0) {
+    return (
+      <section className="rounded-3xl border border-neutral-200 bg-white p-8 text-center">
+        <p className="font-display text-lg font-semibold text-neutral-900">
+          No transcriptions yet
+        </p>
+        <p className="mt-1.5 font-mono text-xs text-neutral-600">
+          Complete a practice interview to review full turn-by-turn transcripts and AI feedback.
+        </p>
+      </section>
+    )
+  }
+
+  const active =
+    transcripts.find((s) => s.id === selectedId) ?? transcripts[0]!
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       <aside className="space-y-2.5 lg:col-span-4">
-        {DEMO_TRANSCRIPTS.map((session) => {
+        {transcripts.map((session) => {
           const isSelected = session.id === active.id
           return (
             <button
@@ -92,7 +65,7 @@ export function TranscriptionsSection() {
                   {session.title}
                 </p>
                 <p className="mt-1 font-mono text-xs text-neutral-500">
-                  {session.date} · {session.turns.length} turns
+                  {new Date(session.date).toLocaleDateString()} · {session.turns.length} turns
                 </p>
               </div>
             </button>
@@ -105,13 +78,15 @@ export function TranscriptionsSection() {
           <h2 className="font-display text-lg font-semibold text-neutral-900">
             {active.title}
           </h2>
-          <p className="mt-1 font-mono text-xs text-neutral-500">{active.date}</p>
+          <p className="mt-1 font-mono text-xs text-neutral-500">
+            {new Date(active.date).toLocaleString()}
+          </p>
         </header>
 
         <div className="space-y-3">
-          {active.turns.map((turn, index) => (
+          {active.turns.map((turn) => (
             <article
-              key={`${active.id}-${index}`}
+              key={turn.id}
               className={`rounded-2xl border p-4 ${
                 turn.speaker === 'You'
                   ? 'border-neutral-200 bg-neutral-50/70'
