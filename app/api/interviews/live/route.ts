@@ -163,18 +163,28 @@ export async function POST(request: Request) {
       promptMessages = [
         new SystemMessage(systemPrompt),
         new HumanMessage(
-          `${openingContext}\n\nStart the interview now: greet the candidate using their actual name from the resume snippet (do NOT invent a name if missing) and ask a natural, non-generic opening question for ${body?.targetRole || 'Software Engineer'}.`,
+          `${openingContext}\n\nStart the interview warmly like a real human: greet the candidate using their actual name from the resume snippet (do NOT invent a name if missing), mention the ${body?.targetRole || 'Software Engineer'} role, and invite them to introduce themselves and share a quick overview of their background first before diving into technical questions.`,
         ),
       ]
     } else {
+      const candidateUnsure =
+        /\b(don'?t know|do not know|no idea|not sure|skip|haven'?t worked|never used|can'?t recall)\b/i.test(
+          message ?? '',
+        )
       const rawTopics = body?.resumeId ? await getResumeTopics(body.resumeId).catch(() => []) : []
       const topics = buildPrioritizedTopics(rawTopics, body?.targetRole, body?.jobDescription)
 
-      // Rotate topics strictly so Ace covers the role, JD, and full resume instead of one project
-      const topicIndex = topics.length > 0 ? Math.floor(turnCount / maxTurnsPerTopic) % topics.length : 0
+      // Rotate topics strictly so Ace covers the role, JD, and full resume; advance immediately if candidate is unsure
+      const baseTopicIndex =
+        topics.length > 0 ? Math.floor(turnCount / maxTurnsPerTopic) % topics.length : 0
+      const topicIndex =
+        topics.length > 1 && candidateUnsure
+          ? (baseTopicIndex + 1) % topics.length
+          : baseTopicIndex
       const turnWithinTopic = turnCount % maxTurnsPerTopic
       const activeTopic = topics[topicIndex] ?? (body?.targetRole ? `Role: ${body.targetRole}` : null)
-      const shouldPivot = topics.length > 1 && turnCount > 0 && turnWithinTopic === 0
+      const shouldPivot =
+        topics.length > 1 && (candidateUnsure || (turnCount > 0 && turnWithinTopic === 0))
 
       // On topic pivot, retrieve chunks for the NEW topic rather than the old answer
       const retrievalQuery = shouldPivot && activeTopic ? activeTopic : `${body?.targetRole ?? ''} ${message}`
@@ -193,11 +203,15 @@ export async function POST(request: Request) {
         .filter(Boolean)
         .join('\n')
 
+      const empathyDirective = candidateUnsure
+        ? `EMPATHY & RESONANCE REQUIRED: The candidate just said they don't know or are unfamiliar with that topic. React warmly and humanly in 1 short sentence (reassure them it's completely okay), do NOT ask another question about that topic, and move smoothly to an approachable question on "${activeTopic ?? 'their core background'}".`
+        : ''
+
       const topicDirective = activeTopic
         ? `Topic Control:\n- Topics: ${topics.join(' | ')}\n- Current target topic: ${activeTopic}\n- ${
             shouldPivot
-              ? `PIVOT NOW: Switch cleanly to "${activeTopic}". Do NOT ask more questions about the previous project.`
-              : 'Ask ONE focused question aligned with the target role and current topic.'
+              ? `PIVOT NOW: Switch cleanly to "${activeTopic}". Do NOT ask more questions about the previous topic.`
+              : 'Acknowledge their answer briefly like a human, then ask ONE focused question aligned with the target role and current topic.'
           }`
         : ''
 
@@ -206,7 +220,7 @@ export async function POST(request: Request) {
           ? `Retrieved resume context:\n${resumeChunks.map((c) => c.content).join('\n---\n')}`
           : ''
 
-      const dynamicContext = [sessionBrief, topicDirective, resumeContext]
+      const dynamicContext = [sessionBrief, empathyDirective, topicDirective, resumeContext]
         .filter(Boolean)
         .join('\n\n')
 
