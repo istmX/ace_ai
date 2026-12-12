@@ -25,7 +25,13 @@ const GEMINI_COOLDOWN_KEY = 'ace:llm:gemini:cooldown'
 const COOLDOWN_SECONDS = 120
 const TARGET_EMBEDDING_DIMS = 768
 
-const GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'] as const
+const GROQ_MODELS = [
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
+  'qwen/qwen3.8-27b',
+  'llama-3.3-70b-versatile',
+  'llama-3.1-8b-instant',
+] as const
 const MISTRAL_MODELS = ['mistral-small-latest', 'open-mistral-nemo'] as const
 
 let memoryGroqCooldownUntil = 0
@@ -202,7 +208,7 @@ export function createStructuredModel<T extends z.ZodTypeAny>(
     candidates.push(
       new ChatGroq({
         apiKey: groqKey,
-        model: options.groqModel ?? 'llama-3.3-70b-versatile',
+        model: options.groqModel ?? 'openai/gpt-oss-120b',
         temperature,
       }).withStructuredOutput(schema) as unknown as Runnable<BaseLanguageModelInput, z.infer<T>>,
     )
@@ -250,7 +256,7 @@ export function createChatModel(options: StructuredModelOptions = {}) {
     candidates.push(
       new ChatGroq({
         apiKey: groqKey,
-        model: options.groqModel ?? 'llama-3.3-70b-versatile',
+        model: options.groqModel ?? 'openai/gpt-oss-120b',
         temperature,
       }),
     )
