@@ -10,6 +10,7 @@ import {
   IconTimeline,
 } from '@tabler/icons-react'
 import { InterviewsSection } from '@/components/dashboard/interviews/interviews-section'
+import { LiveInterviewRoom } from '@/components/dashboard/interview/live-interview-room'
 import { LogoutButton } from '@/components/dashboard/logout-button'
 import { PracticeSection } from '@/components/dashboard/practice/practice-section'
 import { ProgressSection } from '@/components/dashboard/progress/progress-section'
@@ -20,6 +21,7 @@ export const instant = false
 
 type DashboardScreenKey =
   | 'practice'
+  | 'interview'
   | 'resumes'
   | 'interviews'
   | 'progress'
@@ -35,6 +37,11 @@ const screens: Record<DashboardScreenKey, DashboardScreen> = {
   practice: {
     title: 'Practice interview',
     description: 'Set up a focused practice session with your resume and job description.',
+    icon: <IconMicrophone aria-hidden="true" />,
+  },
+  interview: {
+    title: 'Live interview',
+    description: 'Real-time voice and camera practice powered by Ace.',
     icon: <IconMicrophone aria-hidden="true" />,
   },
   resumes: {
@@ -100,6 +107,14 @@ export default async function DashboardSectionPage({
     )
   }
 
+  if (section === 'interview') {
+    return (
+      <div className="mx-auto flex min-h-screen w-full max-w-7xl flex-col justify-center p-4 sm:p-6">
+        <LiveInterviewRoom />
+      </div>
+    )
+  }
+
   if (!isDashboardScreen(section)) notFound()
   const screen = screens[section]
 
@@ -114,6 +129,7 @@ export default async function DashboardSectionPage({
         </p>
       </header>
       {section === 'practice' && <PracticeSection />}
+      {section === 'interview' && <LiveInterviewRoom />}
       {section === 'resumes' && <ResumesListSection />}
       {section === 'interviews' && <InterviewsSection />}
       {section === 'progress' && <ProgressSection />}

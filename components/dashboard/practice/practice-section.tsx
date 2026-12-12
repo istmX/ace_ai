@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { MotionConfig } from 'motion/react'
 import { IconLoader2, IconMicrophone, IconPlus } from '@tabler/icons-react'
 import { DashboardEmptyState } from '@/components/dashboard/empty-state'
@@ -9,14 +10,22 @@ import { DotGridBackdrop } from '@/components/dashboard/practice/dot-grid-backdr
 import { ExtractedResumeView } from '@/components/dashboard/practice/extracted-resume-view'
 import { Button } from '@/components/ui/button'
 import { usePracticeStore } from '@/store/practice-store'
+import { useResumes } from '@/store/resume-store'
 
 export function PracticeSection() {
+  const router = useRouter()
   const [modalOpen, setModalOpen] = useState(false)
   const [cardHovered, setCardHovered] = useState(false)
 
   const setup = usePracticeStore((s) => s.setup)
   const setSetup = usePracticeStore((s) => s.setSetup)
   const clearSetup = usePracticeStore((s) => s.clearSetup)
+  const resumes = useResumes()
+
+  const matchedResume = setup?.resumeId
+    ? resumes.find((r) => r.id === setup.resumeId)
+    : resumes.find((r) => r.fileName === setup?.resumeName)
+  const resolvedFileSize = setup?.fileSize || matchedResume?.fileSize || null
 
   function handleUploadAnother() {
     clearSetup()
@@ -47,9 +56,10 @@ export function PracticeSection() {
             </div>
             <ExtractedResumeView
               file={new File([], setup.resumeName, { type: 'application/pdf' })}
-              fileSize={setup.fileSize}
+              fileSize={resolvedFileSize}
               extracted={setup.extracted}
               onUploadAnother={handleUploadAnother}
+              onStartInterview={() => router.push('/dashboard/interview')}
             />
           </div>
         ) : (

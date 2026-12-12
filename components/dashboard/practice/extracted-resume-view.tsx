@@ -50,7 +50,8 @@ type SectionCard = {
   content: ReactNode
 }
 
-function formatFileSize(bytes: number): string {
+function formatFileSize(bytes?: number | null): string {
+  if (!bytes || bytes <= 0) return 'PDF'
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
@@ -185,7 +186,7 @@ export function ExtractedResumeView({
                 {file.name}
               </h2>
               <p className="mt-1 font-mono text-sm text-neutral-700">
-                {formatFileSize(fileSize ?? file.size)} ·{' '}
+                {formatFileSize(fileSize || file.size)} ·{' '}
                 {extracted
                   ? 'Resume parsed and chunked for interview questions'
                   : 'PDF uploaded'}
