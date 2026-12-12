@@ -10,7 +10,7 @@ import { InlineIcon } from '@/components/ui/inline-icon'
 import { SpeechChunkBuffer, stripFillerWords } from '@/lib/speech-buffer'
 import { useActiveResume } from '@/store/resume-store'
 
-const SILENCE_AUTO_SEND_MS = 5000
+const SILENCE_AUTO_SEND_MS = 3000
 
 const VOICE_OPTIONS = [
   { id: 'EXAVITQu4vr4xnSDxMaL', label: 'Sarah (Female)' },
@@ -295,7 +295,7 @@ export function VoiceDemoCard() {
               Live AI Voice Conversation
             </h2>
             <p className="mt-1 font-mono text-xs leading-5 text-neutral-600 sm:text-sm">
-              Hands-free Scribe v3 Live STT (auto-sends after 5s silence) → Streaming AI → Sarah TTS.
+              Hands-free Scribe v3 Live STT (auto-sends after 3s silence) → Streaming AI → Sarah TTS.
             </p>
           </div>
         </div>
@@ -338,7 +338,7 @@ export function VoiceDemoCard() {
           )}
 
           <span className="font-mono text-[11px] text-neutral-500">
-            Mic: {scribe.status} {isStreamingAi ? '· AI streaming...' : isSpeaking ? '· Sarah speaking...' : isStreamingMic ? '· Auto-send on 5s silence' : ''}
+            Mic: {scribe.status} {isStreamingAi ? '· AI streaming...' : isSpeaking ? '· Sarah speaking...' : isStreamingMic ? '· Auto-send on 3s silence' : ''}
           </span>
         </div>
 

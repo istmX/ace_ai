@@ -35,9 +35,9 @@ const destinations = [
     color: 'var(--status-success)',
   },
   {
-    id: 'questions',
-    title: 'Question library',
-    description: 'Browse questions for your next interview.',
+    id: 'transcriptions',
+    title: 'Transcriptions',
+    description: 'Review full interview transcripts and per-turn feedback.',
     icon: <IconMessageQuestion aria-hidden="true" />,
     color: 'var(--status-warning)',
   },

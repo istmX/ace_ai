@@ -9,62 +9,53 @@ import {
   IconMicrophone,
   IconTimeline,
 } from '@tabler/icons-react'
-import { DashboardEmptyState } from '@/components/dashboard/empty-state'
+import { InterviewsSection } from '@/components/dashboard/interviews/interviews-section'
 import { LogoutButton } from '@/components/dashboard/logout-button'
 import { PracticeSection } from '@/components/dashboard/practice/practice-section'
-import { ResumesPageClient } from '@/components/dashboard/resumes/resumes-page-client'
-import { StartPracticeButton } from '@/components/dashboard/start-practice-button'
+import { ProgressSection } from '@/components/dashboard/progress/progress-section'
+import { ResumesListSection } from '@/components/dashboard/resumes/resumes-list-section'
+import { TranscriptionsSection } from '@/components/dashboard/transcriptions/transcriptions-section'
 
 export const instant = false
 
-type DashboardScreenKey = 'practice' | 'resumes' | 'interviews' | 'progress' | 'questions'
+type DashboardScreenKey =
+  | 'practice'
+  | 'resumes'
+  | 'interviews'
+  | 'progress'
+  | 'transcriptions'
+
 type DashboardScreen = {
   title: string
   description: string
   icon: ReactNode
-  emptyTitle: string
-  emptyDescription: string
-  actionLabel?: string
-  actionDisabled?: boolean
 }
 
 const screens: Record<DashboardScreenKey, DashboardScreen> = {
   practice: {
     title: 'Practice interview',
-    description: 'Set up a focused practice session for your next interview.',
+    description: 'Set up a focused practice session with your resume and job description.',
     icon: <IconMicrophone aria-hidden="true" />,
-    emptyTitle: 'Ready to create your first interview?',
-    emptyDescription: 'Interview creation is not connected yet. Once available, choose a role and interview style before you begin.',
-    actionLabel: 'Create an interview',
-    actionDisabled: true,
   },
   resumes: {
     title: 'My resumes',
-    description: 'Upload your resume PDF to test extraction, chunking, and Neon Object Storage.',
+    description: 'Manage your uploaded resumes or reuse one in a new interview.',
     icon: <IconFileText aria-hidden="true" />,
-    emptyTitle: 'No resumes uploaded yet',
-    emptyDescription: 'Upload a PDF resume to inspect extracted sections and vector chunks.',
   },
   interviews: {
     title: 'My interviews',
-    description: 'Review your practice sessions and interview transcripts.',
+    description: 'Review your previous practice sessions, JD match, and scores.',
     icon: <IconTimeline aria-hidden="true" />,
-    emptyTitle: 'No interview history yet',
-    emptyDescription: 'Your completed interviews, scores, and AI transcript will appear here.',
   },
   progress: {
     title: 'Progress',
-    description: 'Track your scores and improvement across interviews.',
+    description: 'Track how much you improved from your last session and JD alignment.',
     icon: <IconChartBar aria-hidden="true" />,
-    emptyTitle: 'Your progress starts with a practice session',
-    emptyDescription: 'Feedback and improvement trends will appear here after your first session.',
   },
-  questions: {
-    title: 'Question library',
-    description: 'Explore and organize interview questions for your next session.',
+  transcriptions: {
+    title: 'Transcriptions',
+    description: 'Read full interview conversations, questions, and per-turn feedback.',
     icon: <IconMessageQuestion aria-hidden="true" />,
-    emptyTitle: 'The question library is not available yet',
-    emptyDescription: 'Interview questions will appear here when the library is connected.',
   },
 }
 
@@ -122,23 +113,11 @@ export default async function DashboardSectionPage({
           {screen.description}
         </p>
       </header>
-      {section === 'practice' ? (
-        <PracticeSection />
-      ) : section === 'resumes' ? (
-        <ResumesPageClient />
-      ) : (
-        <DashboardEmptyState
-          icon={screen.icon}
-          title={screen.emptyTitle}
-          description={screen.emptyDescription}
-          action={
-            <StartPracticeButton
-              label={screen.actionLabel ?? 'Start a practice interview'}
-              disabled={screen.actionDisabled ?? false}
-            />
-          }
-        />
-      )}
+      {section === 'practice' && <PracticeSection />}
+      {section === 'resumes' && <ResumesListSection />}
+      {section === 'interviews' && <InterviewsSection />}
+      {section === 'progress' && <ProgressSection />}
+      {section === 'transcriptions' && <TranscriptionsSection />}
     </div>
   )
 }

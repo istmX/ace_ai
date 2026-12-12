@@ -4,38 +4,48 @@ import { useState } from 'react'
 import { MotionConfig } from 'motion/react'
 import { IconMicrophone, IconPlus } from '@tabler/icons-react'
 import { DashboardEmptyState } from '@/components/dashboard/empty-state'
-import { CreateInterviewModal } from '@/components/dashboard/practice/create-interview-modal'
-import { DotGridBackdrop } from '@/components/dashboard/practice/dot-grid-backdrop'
 import {
-  ExtractedResumeView,
-  type ExtractedResumeData,
-} from '@/components/dashboard/practice/extracted-resume-view'
+  CreateInterviewModal,
+  type InterviewSetupConfig,
+} from '@/components/dashboard/practice/create-interview-modal'
+import { DotGridBackdrop } from '@/components/dashboard/practice/dot-grid-backdrop'
+import { ExtractedResumeView } from '@/components/dashboard/practice/extracted-resume-view'
 import { Button } from '@/components/ui/button'
-import { useResumeStore } from '@/store/resume-store'
 
 export function PracticeSection() {
   const [modalOpen, setModalOpen] = useState(false)
-  const [uploadedResume, setUploadedResume] = useState<File | null>(null)
-  const [extractedData, setExtractedData] = useState<ExtractedResumeData | null>(null)
+  const [setup, setSetup] = useState<InterviewSetupConfig | null>(null)
   const [cardHovered, setCardHovered] = useState(false)
-  const clearResumes = useResumeStore((s) => s.clearResumes)
 
   function handleUploadAnother() {
-    setUploadedResume(null)
-    setExtractedData(null)
-    clearResumes()
+    setSetup(null)
     setModalOpen(true)
   }
 
   return (
     <MotionConfig reducedMotion="user">
       <div className="space-y-6">
-        {uploadedResume ? (
-          <ExtractedResumeView
-            file={uploadedResume}
-            extracted={extractedData}
-            onUploadAnother={handleUploadAnother}
-          />
+        {setup ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand/20 bg-brand/[0.04] px-5 py-3.5">
+              <div className="font-mono text-xs text-neutral-800">
+                <span className="font-semibold text-neutral-900">{setup.targetRole}</span> ·{' '}
+                {setup.interviewType}
+                {setup.jobDescription ? ' · JD attached' : ''}
+              </div>
+              <span className="font-mono text-xs font-medium text-brand">
+                Ready (100 credits)
+              </span>
+            </div>
+            <ExtractedResumeView
+              file={
+                setup.resumeFile ??
+                new File([], setup.resumeName, { type: 'application/pdf' })
+              }
+              extracted={setup.extracted}
+              onUploadAnother={handleUploadAnother}
+            />
+          </div>
         ) : (
           <div
             onMouseEnter={() => setCardHovered(true)}
@@ -47,7 +57,7 @@ export function PracticeSection() {
               <DashboardEmptyState
                 icon={<IconMicrophone aria-hidden="true" />}
                 title="Create your first interview"
-                description="Upload your resume PDF to generate tailored interview questions and begin a practice session."
+                description="Upload or pick a saved resume, add a job description, and start a tailored practice interview."
                 action={
                   <Button
                     type="button"
@@ -67,10 +77,7 @@ export function PracticeSection() {
         <CreateInterviewModal
           open={modalOpen}
           onClose={() => setModalOpen(false)}
-          onCreated={(file, extracted) => {
-            setUploadedResume(file)
-            setExtractedData(extracted)
-          }}
+          onCreated={(config) => setSetup(config)}
         />
       </div>
     </MotionConfig>
