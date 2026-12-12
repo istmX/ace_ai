@@ -6,8 +6,7 @@ import {
   IconMicrophone,
   IconTimeline,
 } from '@tabler/icons-react'
-import { DashboardEmptyState } from '@/components/dashboard/empty-state'
-import { StartPracticeButton } from '@/components/dashboard/start-practice-button'
+import { OverviewInsights } from '@/components/dashboard/overview/overview-insights'
 import { InlineIcon } from '@/components/ui/inline-icon'
 
 export const instant = false
@@ -56,12 +55,7 @@ export default async function DashboardPage() {
           Latest insights
         </h1>
         <div className="mt-5">
-          <DashboardEmptyState
-            icon={<IconChartBar aria-hidden="true" />}
-            title="No insights yet"
-            description="Complete a practice interview to get your first feedback and personalized next steps."
-            action={<StartPracticeButton />}
-          />
+          <OverviewInsights />
         </div>
       </section>
 

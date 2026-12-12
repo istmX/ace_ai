@@ -1,12 +1,14 @@
 'use client'
 
 import { useEffect, useId, useState, type FormEvent } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   IconBriefcase,
   IconCheck,
   IconCode,
   IconFileText,
+  IconLoader2,
   IconSchool,
   IconTool,
   IconX,
@@ -18,18 +20,12 @@ import { Textarea } from '@/components/ui/textarea'
 import { PdfUploader } from '@/components/dashboard/practice/pdf-uploader'
 import { SkillBadge } from '@/components/dashboard/practice/skill-badge'
 import type { ExtractedResumeData } from '@/components/dashboard/practice/extracted-resume-view'
-import { useResumes, type StoredResume } from '@/store/resume-store'
+import { USER_RESUMES_QUERY_KEY, useUserResumes } from '@/hooks/use-resumes'
+import { streamResumePdf } from '@/lib/api/resume'
+import { usePracticeStore, type PersistedInterviewSetup } from '@/store/practice-store'
+import { useResumeStore, useResumes } from '@/store/resume-store'
 
 const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1]
-
-export type InterviewSetupConfig = {
-  resumeName: string
-  resumeFile: File | null
-  interviewType: string
-  targetRole: string
-  jobDescription: string
-  extracted: ExtractedResumeData
-}
 
 const INTERVIEW_TYPES = [
   'Resume-based',
@@ -39,49 +35,10 @@ const INTERVIEW_TYPES = [
   'Behavioral',
 ] as const
 
-const SAMPLE_SAVED_RESUMES: StoredResume[] = [
-  {
-    id: 'sample-resume-1',
-    userId: 'preview-user',
-    fileName: 'Aryan – Resume.pdf',
-    storageKey: 'resumes/preview/aryan-resume.pdf',
-    fileUrl: '',
-    fileSize: 89680,
-    createdAt: '2026-12-10T10:00:00.000Z',
-    structuredJson: {
-      summary:
-        'Full-stack & AI engineer building Next.js, LangGraph, and WebGL component systems.',
-      skills: ['TypeScript', 'Next.js', 'React', 'PostgreSQL', 'LangGraph', 'WebGL'],
-      experience: [],
-      projects: [
-        {
-          name: 'istmX UI',
-          description:
-            'Component & GLSL shader library with 5,000+ downloads, CLI, and MCP server integration.',
-        },
-        {
-          name: 'Ace AI',
-          description:
-            'Voice-first AI interview platform using ElevenLabs STT/TTS, Groq, and Neon pgvector.',
-        },
-      ],
-      education: [
-        {
-          degree: 'B.Tech in Computer Science',
-          institution: 'Engineering University',
-          year: '2023 – 2027',
-        },
-      ],
-    },
-  },
-]
-
-const DEFAULT_EXTRACTED: ExtractedResumeData = SAMPLE_SAVED_RESUMES[0]!.structuredJson!
-
 type CreateInterviewModalProps = {
   open: boolean
   onClose: () => void
-  onCreated: (config: InterviewSetupConfig) => void
+  onCreated: (config: PersistedInterviewSetup) => void
 }
 
 export function CreateInterviewModal({
@@ -91,14 +48,22 @@ export function CreateInterviewModal({
 }: CreateInterviewModalProps) {
   const titleId = useId()
   const descriptionId = useId()
-  const storeResumes = useResumes()
-  const savedResumes = storeResumes.length > 0 ? storeResumes : SAMPLE_SAVED_RESUMES
+  const queryClient = useQueryClient()
+  const { isPending: resumesLoading } = useUserResumes()
+  const savedResumes = useResumes()
+  const addResume = useResumeStore((s) => s.addResume)
+  const patchSetup = usePracticeStore((s) => s.patchSetup)
 
   const [step, setStep] = useState<1 | 2 | 3>(1)
   const [resumeMode, setResumeMode] = useState<'upload' | 'saved'>('upload')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
-  const [selectedSavedId, setSelectedSavedId] = useState<string>(savedResumes[0]?.id ?? '')
-  const [isUploading, setIsUploading] = useState(false)
+  const [selectedSavedId, setSelectedSavedId] = useState<string>('')
+  const [isUploadingUi, setIsUploadingUi] = useState(false)
+
+  const [bgProcessing, setBgProcessing] = useState(false)
+  const [bgResumeId, setBgResumeId] = useState<string | null>(null)
+  const [bgExtracted, setBgExtracted] = useState<ExtractedResumeData | null>(null)
+  const [bgError, setBgError] = useState<string | null>(null)
 
   const [interviewType, setInterviewType] = useState<string>(INTERVIEW_TYPES[1])
   const [targetRole, setTargetRole] = useState('Full-Stack AI Engineer')
@@ -125,20 +90,54 @@ export function CreateInterviewModal({
       ? (selectedFile?.name ?? '')
       : (selectedSavedResume?.fileName ?? '')
 
-  const activeExtracted: ExtractedResumeData =
-    resumeMode === 'saved' && selectedSavedResume?.structuredJson
-      ? selectedSavedResume.structuredJson
-      : DEFAULT_EXTRACTED
+  const activeResumeId =
+    resumeMode === 'upload' ? bgResumeId : (selectedSavedResume?.id ?? null)
+
+  const activeExtracted: ExtractedResumeData | null =
+    resumeMode === 'upload'
+      ? bgExtracted
+      : (selectedSavedResume?.structuredJson ?? null)
 
   const canProceedStep1 =
     resumeMode === 'upload'
-      ? Boolean(selectedFile) && !isUploading
+      ? Boolean(selectedFile) && !isUploadingUi
       : Boolean(selectedSavedResume)
+
+  function startBackgroundResumeStream(file: File) {
+    setBgProcessing(true)
+    setBgError(null)
+    setBgResumeId(null)
+    setBgExtracted(null)
+
+    void streamResumePdf(file, (event) => {
+      if (event.type === 'complete') {
+        addResume(event.resume)
+        setBgResumeId(event.resume.id)
+        setBgExtracted(event.resume.structuredJson ?? null)
+        setBgProcessing(false)
+        patchSetup({
+          resumeId: event.resume.id,
+          fileSize: event.resume.fileSize ?? null,
+          extracted: event.resume.structuredJson ?? null,
+          isProcessingInBackground: false,
+        })
+        void queryClient.invalidateQueries({ queryKey: USER_RESUMES_QUERY_KEY })
+      } else if (event.type === 'error') {
+        setBgError(event.error)
+        setBgProcessing(false)
+        patchSetup({ isProcessingInBackground: false })
+      }
+    }).catch((err) => {
+      setBgError(err instanceof Error ? err.message : 'Background resume processing failed')
+      setBgProcessing(false)
+      patchSetup({ isProcessingInBackground: false })
+    })
+  }
 
   function handleClose() {
     setStep(1)
     setSelectedFile(null)
-    setIsUploading(false)
+    setIsUploadingUi(false)
     onClose()
   }
 
@@ -147,6 +146,9 @@ export function CreateInterviewModal({
 
     if (step === 1) {
       if (!canProceedStep1) return
+      if (resumeMode === 'upload' && selectedFile) {
+        startBackgroundResumeStream(selectedFile)
+      }
       setStep(2)
       return
     }
@@ -157,12 +159,17 @@ export function CreateInterviewModal({
     }
 
     onCreated({
+      resumeId: activeResumeId,
       resumeName: activeResumeName || 'Resume.pdf',
-      resumeFile: resumeMode === 'upload' ? selectedFile : null,
+      fileSize:
+        resumeMode === 'upload'
+          ? (selectedFile?.size ?? null)
+          : (selectedSavedResume?.fileSize ?? null),
       interviewType,
       targetRole: targetRole.trim() || 'Software Engineer',
       jobDescription: jobDescription.trim(),
       extracted: activeExtracted,
+      isProcessingInBackground: resumeMode === 'upload' && bgProcessing,
     })
     handleClose()
   }
@@ -172,7 +179,7 @@ export function CreateInterviewModal({
     .map((w) => w.trim())
     .filter((w) => w.length >= 3)
   const jdLower = new Set(jdKeywords.map((w) => w.toLowerCase()))
-  const matchedSkills = activeExtracted.skills.filter((s) =>
+  const matchedSkills = (activeExtracted?.skills ?? []).filter((s) =>
     jdLower.has(s.toLowerCase()),
   )
 
@@ -199,7 +206,7 @@ export function CreateInterviewModal({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 6 }}
             transition={{ duration: 0.22, ease: EASE_OUT }}
-            className={`relative z-10 max-h-[90vh] w-full overflow-y-auto overscroll-contain rounded-3xl border border-neutral-200 bg-white p-6 shadow-xl transition-[max-width] duration-200 sm:p-8 ${
+            className={`relative z-10 max-h-[90vh] w-full overflow-y-auto overscroll-contain rounded-3xl border border-neutral-200 bg-white p-6 shadow-xl transition-[max-width] duration-200 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:p-8 ${
               step === 3 ? 'max-w-4xl' : 'max-w-2xl'
             }`}
           >
@@ -236,7 +243,7 @@ export function CreateInterviewModal({
                   {step === 1
                     ? 'Upload a new PDF resume or pick a previously saved resume.'
                     : step === 2
-                      ? 'Add the target role and job description so Ace tailors its questions.'
+                      ? 'Add the target role and job description while your resume processes.'
                       : `Previewing ${activeResumeName} with your role and job description.`}
                 </p>
               </div>
@@ -258,24 +265,38 @@ export function CreateInterviewModal({
                     <button
                       type="button"
                       onClick={() => setResumeMode('upload')}
-                      className={`cursor-pointer rounded-lg px-3 py-1.5 font-mono text-xs font-medium transition-colors ${
+                      className={`relative cursor-pointer rounded-lg px-3.5 py-1.5 font-mono text-xs font-medium transition-colors ${
                         resumeMode === 'upload'
-                          ? 'bg-white text-neutral-900 shadow-xs'
+                          ? 'text-neutral-900'
                           : 'text-neutral-600 hover:text-neutral-900'
                       }`}
                     >
-                      Upload new PDF
+                      {resumeMode === 'upload' && (
+                        <motion.span
+                          layoutId="practice-resume-mode-pill"
+                          transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                          className="absolute inset-0 rounded-lg bg-white shadow-xs"
+                        />
+                      )}
+                      <span className="relative z-10">Upload new PDF</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setResumeMode('saved')}
-                      className={`cursor-pointer rounded-lg px-3 py-1.5 font-mono text-xs font-medium transition-colors ${
+                      className={`relative cursor-pointer rounded-lg px-3.5 py-1.5 font-mono text-xs font-medium transition-colors ${
                         resumeMode === 'saved'
-                          ? 'bg-white text-neutral-900 shadow-xs'
+                          ? 'text-neutral-900'
                           : 'text-neutral-600 hover:text-neutral-900'
                       }`}
                     >
-                      Use saved resume ({savedResumes.length})
+                      {resumeMode === 'saved' && (
+                        <motion.span
+                          layoutId="practice-resume-mode-pill"
+                          transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                          className="absolute inset-0 rounded-lg bg-white shadow-xs"
+                        />
+                      )}
+                      <span className="relative z-10">Use saved resume ({savedResumes.length})</span>
                     </button>
                   </div>
 
@@ -283,8 +304,14 @@ export function CreateInterviewModal({
                     <PdfUploader
                       file={selectedFile}
                       onFileChange={setSelectedFile}
-                      onUploadStateChange={setIsUploading}
+                      onUploadStateChange={setIsUploadingUi}
                     />
+                  ) : resumesLoading && savedResumes.length === 0 ? (
+                    <div className="h-24 animate-pulse rounded-2xl border border-neutral-200 bg-neutral-50" />
+                  ) : savedResumes.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-neutral-300 bg-neutral-50/70 p-6 text-center font-mono text-xs text-neutral-600">
+                      No saved resumes found in Neon yet. Upload a new PDF to get started.
+                    </div>
                   ) : (
                     <div className="space-y-2.5">
                       {savedResumes.map((item) => {
@@ -392,78 +419,97 @@ export function CreateInterviewModal({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div className="rounded-2xl border border-neutral-200 bg-neutral-50/70 p-4">
-                      <div className="flex items-center gap-2">
-                        <InlineIcon color="var(--brand-primary)" className="mx-0 size-6 rounded-lg">
-                          <IconTool aria-hidden="true" className="size-3.5" />
-                        </InlineIcon>
-                        <span className="font-display text-sm font-semibold text-neutral-900">
-                          Skills & JD Match
-                        </span>
-                      </div>
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        {activeExtracted.skills.map((skill) => (
-                          <SkillBadge
-                            key={skill}
-                            skill={skill}
-                            matched={matchedSkills.includes(skill)}
-                          />
-                        ))}
-                      </div>
+                  {bgProcessing && !activeExtracted && (
+                    <div className="flex items-center gap-2 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-3 font-mono text-xs text-neutral-700">
+                      <IconLoader2 aria-hidden="true" className="size-4 animate-spin text-brand" />
+                      Finishing resume extraction & embeddings — sections will populate automatically.
                     </div>
+                  )}
 
-                    <div className="rounded-2xl border border-neutral-200 bg-neutral-50/70 p-4">
-                      <div className="flex items-center gap-2">
-                        <InlineIcon color="var(--accent-violet)" className="mx-0 size-6 rounded-lg">
-                          <IconCode aria-hidden="true" className="size-3.5" />
-                        </InlineIcon>
-                        <span className="font-display text-sm font-semibold text-neutral-900">
-                          Projects ({activeExtracted.projects.length})
-                        </span>
-                      </div>
-                      <ul className="mt-2.5 space-y-1.5">
-                        {activeExtracted.projects.slice(0, 3).map((project) => (
-                          <li key={project.name} className="font-mono text-xs text-neutral-700">
-                            <span className="font-semibold text-neutral-900">{project.name}:</span>{' '}
-                            {project.description}
-                          </li>
-                        ))}
-                      </ul>
+                  {bgError && (
+                    <p role="alert" className="font-mono text-xs text-red-600">
+                      {bgError}
+                    </p>
+                  )}
+
+                  {activeExtracted && (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {activeExtracted.skills.length > 0 && (
+                        <div className="rounded-2xl border border-neutral-200 bg-neutral-50/70 p-4">
+                          <div className="flex items-center gap-2">
+                            <InlineIcon color="var(--brand-primary)" className="mx-0 size-6 rounded-lg">
+                              <IconTool aria-hidden="true" className="size-3.5" />
+                            </InlineIcon>
+                            <span className="font-display text-sm font-semibold text-neutral-900">
+                              Skills & JD Match
+                            </span>
+                          </div>
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            {activeExtracted.skills.map((skill) => (
+                              <SkillBadge
+                                key={skill}
+                                skill={skill}
+                                matched={matchedSkills.includes(skill)}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {activeExtracted.projects.length > 0 && (
+                        <div className="rounded-2xl border border-neutral-200 bg-neutral-50/70 p-4">
+                          <div className="flex items-center gap-2">
+                            <InlineIcon color="var(--accent-violet)" className="mx-0 size-6 rounded-lg">
+                              <IconCode aria-hidden="true" className="size-3.5" />
+                            </InlineIcon>
+                            <span className="font-display text-sm font-semibold text-neutral-900">
+                              Projects ({activeExtracted.projects.length})
+                            </span>
+                          </div>
+                          <ul className="mt-2.5 space-y-1.5">
+                            {activeExtracted.projects.map((project) => (
+                              <li key={project.name} className="font-mono text-xs text-neutral-700">
+                                <span className="font-semibold text-neutral-900">{project.name}:</span>{' '}
+                                {project.description}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {activeExtracted.experience.length > 0 && (
+                        <div className="rounded-2xl border border-neutral-200 bg-neutral-50/70 p-4">
+                          <div className="flex items-center gap-2">
+                            <InlineIcon color="var(--status-info)" className="mx-0 size-6 rounded-lg">
+                              <IconBriefcase aria-hidden="true" className="size-3.5" />
+                            </InlineIcon>
+                            <span className="font-display text-sm font-semibold text-neutral-900">
+                              Experience
+                            </span>
+                          </div>
+                          <p className="mt-2 font-mono text-xs text-neutral-700">
+                            {activeExtracted.experience.map((e) => `${e.role} @ ${e.company}`).join(', ')}
+                          </p>
+                        </div>
+                      )}
+
+                      {activeExtracted.education.length > 0 && (
+                        <div className="rounded-2xl border border-neutral-200 bg-neutral-50/70 p-4">
+                          <div className="flex items-center gap-2">
+                            <InlineIcon color="var(--status-success)" className="mx-0 size-6 rounded-lg">
+                              <IconSchool aria-hidden="true" className="size-3.5" />
+                            </InlineIcon>
+                            <span className="font-display text-sm font-semibold text-neutral-900">
+                              Education
+                            </span>
+                          </div>
+                          <p className="mt-2 font-mono text-xs text-neutral-700">
+                            {activeExtracted.education[0]?.degree} · {activeExtracted.education[0]?.institution}
+                          </p>
+                        </div>
+                      )}
                     </div>
-
-                    {activeExtracted.experience.length > 0 && (
-                      <div className="rounded-2xl border border-neutral-200 bg-neutral-50/70 p-4">
-                        <div className="flex items-center gap-2">
-                          <InlineIcon color="var(--status-info)" className="mx-0 size-6 rounded-lg">
-                            <IconBriefcase aria-hidden="true" className="size-3.5" />
-                          </InlineIcon>
-                          <span className="font-display text-sm font-semibold text-neutral-900">
-                            Experience
-                          </span>
-                        </div>
-                        <p className="mt-2 font-mono text-xs text-neutral-700">
-                          {activeExtracted.experience.map((e) => `${e.role} @ ${e.company}`).join(', ')}
-                        </p>
-                      </div>
-                    )}
-
-                    {activeExtracted.education.length > 0 && (
-                      <div className="rounded-2xl border border-neutral-200 bg-neutral-50/70 p-4">
-                        <div className="flex items-center gap-2">
-                          <InlineIcon color="var(--status-success)" className="mx-0 size-6 rounded-lg">
-                            <IconSchool aria-hidden="true" className="size-3.5" />
-                          </InlineIcon>
-                          <span className="font-display text-sm font-semibold text-neutral-900">
-                            Education
-                          </span>
-                        </div>
-                        <p className="mt-2 font-mono text-xs text-neutral-700">
-                          {activeExtracted.education[0]?.degree} · {activeExtracted.education[0]?.institution}
-                        </p>
-                      </div>
-                    )}
-                  </div>
+                  )}
                 </div>
               )}
 
@@ -492,9 +538,9 @@ export function CreateInterviewModal({
                   variant="primary"
                   size="sm"
                   disabled={step === 1 && !canProceedStep1}
-                  loading={step === 1 && isUploading}
+                  loading={step === 1 && isUploadingUi}
                 >
-                  {step === 3 ? 'Start interview' : 'Next'}
+                  {step === 3 ? 'Save & continue' : 'Next'}
                 </Button>
               </div>
             </form>

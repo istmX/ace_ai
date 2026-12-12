@@ -42,7 +42,7 @@ const extractedResumeSchema = z.object({
 })
 
 const splitter = new RecursiveCharacterTextSplitter({
-  chunkSize: 500,
+  chunkSize: 700,
   chunkOverlap: 80,
 })
 
@@ -122,7 +122,7 @@ export async function POST(request: Request) {
           outputDimensionality: 768,
         })
 
-        // Emit first chunk immediately so the interviewer can open with summary/skills
+      
         const firstDoc = docs[0]
         const firstVectorPromise = firstDoc
           ? embeddings.embedQuery(firstDoc.pageContent)

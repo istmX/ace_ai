@@ -50,7 +50,7 @@ export async function GET() {
     const limit = await checkPlanRateLimit('interview', user.plan, userId)
     if (!limit.allowed) return limit.response
 
-    const interviews = await prisma.interview.findMany({
+    const rawInterviews = await prisma.interview.findMany({
       where: { userId: user.id },
       orderBy: { createdAt: 'desc' },
       select: {
@@ -63,8 +63,27 @@ export async function GET() {
         correctAnswersCount: true,
         createdAt: true,
         completedAt: true,
+        turns: {
+          where: { isCorrect: true },
+          orderBy: { turnIndex: 'desc' },
+          take: 1,
+          select: {
+            transcript: true,
+            turnFeedback: true,
+          },
+        },
       },
     })
+
+    const interviews = rawInterviews.map(({ turns, ...rest }) => ({
+      ...rest,
+      strongestAnswer: turns[0]
+        ? {
+            excerpt: turns[0].transcript.slice(0, 140),
+            feedback: turns[0].turnFeedback ?? 'Strong, accurate technical response.',
+          }
+        : null,
+    }))
 
     return Response.json({ interviews }, { headers: noStoreHeaders })
   } catch (error) {

@@ -2,23 +2,24 @@
 
 import { useState } from 'react'
 import { MotionConfig } from 'motion/react'
-import { IconMicrophone, IconPlus } from '@tabler/icons-react'
+import { IconLoader2, IconMicrophone, IconPlus } from '@tabler/icons-react'
 import { DashboardEmptyState } from '@/components/dashboard/empty-state'
-import {
-  CreateInterviewModal,
-  type InterviewSetupConfig,
-} from '@/components/dashboard/practice/create-interview-modal'
+import { CreateInterviewModal } from '@/components/dashboard/practice/create-interview-modal'
 import { DotGridBackdrop } from '@/components/dashboard/practice/dot-grid-backdrop'
 import { ExtractedResumeView } from '@/components/dashboard/practice/extracted-resume-view'
 import { Button } from '@/components/ui/button'
+import { usePracticeStore } from '@/store/practice-store'
 
 export function PracticeSection() {
   const [modalOpen, setModalOpen] = useState(false)
-  const [setup, setSetup] = useState<InterviewSetupConfig | null>(null)
   const [cardHovered, setCardHovered] = useState(false)
 
+  const setup = usePracticeStore((s) => s.setup)
+  const setSetup = usePracticeStore((s) => s.setSetup)
+  const clearSetup = usePracticeStore((s) => s.clearSetup)
+
   function handleUploadAnother() {
-    setSetup(null)
+    clearSetup()
     setModalOpen(true)
   }
 
@@ -33,15 +34,20 @@ export function PracticeSection() {
                 {setup.interviewType}
                 {setup.jobDescription ? ' · JD attached' : ''}
               </div>
-              <span className="font-mono text-xs font-medium text-brand">
-                Ready (100 credits)
+              <span className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-brand">
+                {setup.isProcessingInBackground ? (
+                  <>
+                    <IconLoader2 aria-hidden="true" className="size-3.5 animate-spin" />
+                    Processing resume...
+                  </>
+                ) : (
+                  'Ready (100 credits)'
+                )}
               </span>
             </div>
             <ExtractedResumeView
-              file={
-                setup.resumeFile ??
-                new File([], setup.resumeName, { type: 'application/pdf' })
-              }
+              file={new File([], setup.resumeName, { type: 'application/pdf' })}
+              fileSize={setup.fileSize}
               extracted={setup.extracted}
               onUploadAnother={handleUploadAnother}
             />

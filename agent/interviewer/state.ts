@@ -7,6 +7,7 @@ export type TurnEvaluation = {
   needsFollowUp: boolean
   followUpAngle: string
   expectedAnswer: string
+  strongPoint: string
   feedback: string
 }
 

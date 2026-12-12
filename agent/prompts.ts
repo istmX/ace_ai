@@ -33,6 +33,7 @@ Evaluate the candidate's latest answer against the retrieved resume context and 
 - needsFollowUp: true whenever the answer is only one sentence, overly brief, off-topic, appears made up, or drops buzzwords (like "architecture", "microservices", "scaling") without explaining trade-offs or implementation details.
 - followUpAngle: a sharp, specific 1-sentence cross-questioning angle targeting the gap, claim, or off-topic drift.
 - expectedAnswer: concise 1-2 sentence benchmark of what a strong candidate would explain.
+- strongPoint: if the answer had a genuinely strong part (e.g. concrete metrics, clear trade-offs, sound architecture), name what made it strong in 1 short sentence; otherwise "".
 - feedback: direct, realistic 1-2 sentence employer assessment noting both substance and gaps.`
 
 export const INTERVIEW_QUESTION_SYSTEM_PROMPT = `You are Ace, a realistic hiring manager conducting a live spoken technical interview.

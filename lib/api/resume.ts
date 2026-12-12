@@ -16,6 +16,21 @@ export type UploadResumeResponse = {
   rawTextPreview: string
 }
 
+export type ResumeStreamEvent =
+  | {
+      type: 'first_chunk'
+      chunk: { index: number; section: string; content: string; embeddingDimensions: number }
+    }
+  | {
+      type: 'complete'
+      resume: StoredResume
+      chunkCount: number
+    }
+  | {
+      type: 'error'
+      error: string
+    }
+
 function getAxiosErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof AxiosError) {
     const data = error.response?.data as { error?: string } | undefined
@@ -53,5 +68,52 @@ export async function uploadResumePdf(
     return data
   } catch (error) {
     throw new Error(getAxiosErrorMessage(error, 'Failed to process resume PDF'))
+  }
+}
+
+export async function streamResumePdf(
+  file: File,
+  onEvent: (event: ResumeStreamEvent) => void,
+): Promise<void> {
+  const formData = new FormData()
+  formData.append('file', file)
+
+  const response = await fetch('/api/resumes/stream', {
+    method: 'POST',
+    body: formData,
+  })
+
+  if (!response.ok || !response.body) {
+    const payload = (await response.json().catch(() => null)) as { error?: string } | null
+    throw new Error(payload?.error ?? 'Failed to stream resume processing')
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+
+    const lines = buffer.split('\n')
+    buffer = lines.pop() ?? ''
+
+    for (const line of lines) {
+      const trimmed = line.trim()
+      if (!trimmed) continue
+      const parsed = JSON.parse(trimmed) as ResumeStreamEvent
+      onEvent(parsed)
+    }
+  }
+}
+
+export async function deleteResume(id: string): Promise<{ deletedId: string }> {
+  try {
+    const { data } = await axios.delete<{ deletedId: string }>(`/api/resumes/${id}`)
+    return data
+  } catch (error) {
+    throw new Error(getAxiosErrorMessage(error, 'Failed to delete resume'))
   }
 }

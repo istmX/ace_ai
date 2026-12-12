@@ -97,12 +97,17 @@ export async function POST(
     })
 
     if (graphResult.lastEvaluation) {
+      const { strongPoint, feedback } = graphResult.lastEvaluation
+      const combinedFeedback = strongPoint
+        ? `Strongest part: ${strongPoint} — ${feedback}`
+        : feedback
+
       await prisma.interviewTurn.update({
         where: { id: candidateTurn.id },
         data: {
           isCorrect: graphResult.lastEvaluation.isCorrect,
           expectedAnswer: graphResult.lastEvaluation.expectedAnswer,
-          turnFeedback: graphResult.lastEvaluation.feedback,
+          turnFeedback: combinedFeedback,
         },
       })
     }
