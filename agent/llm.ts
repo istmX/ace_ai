@@ -20,33 +20,58 @@ type StructuredModelOptions = {
 }
 
 const GROQ_COOLDOWN_KEY = 'ace:llm:groq:cooldown'
+const MISTRAL_COOLDOWN_KEY = 'ace:llm:mistral:cooldown'
 const GEMINI_COOLDOWN_KEY = 'ace:llm:gemini:cooldown'
 const COOLDOWN_SECONDS = 120
 const TARGET_EMBEDDING_DIMS = 768
 
+const GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'] as const
+const MISTRAL_MODELS = ['mistral-small-latest', 'open-mistral-nemo'] as const
+
 let memoryGroqCooldownUntil = 0
+let memoryMistralCooldownUntil = 0
 let memoryGeminiCooldownUntil = 0
 
-async function isProviderOnCooldown(provider: 'groq' | 'gemini'): Promise<boolean> {
-  const memUntil = provider === 'groq' ? memoryGroqCooldownUntil : memoryGeminiCooldownUntil
+async function isProviderOnCooldown(provider: 'groq' | 'mistral' | 'gemini'): Promise<boolean> {
+  const memUntil =
+    provider === 'groq'
+      ? memoryGroqCooldownUntil
+      : provider === 'mistral'
+        ? memoryMistralCooldownUntil
+        : memoryGeminiCooldownUntil
   if (Date.now() < memUntil) return true
 
-  const key = provider === 'groq' ? GROQ_COOLDOWN_KEY : GEMINI_COOLDOWN_KEY
+  const key =
+    provider === 'groq'
+      ? GROQ_COOLDOWN_KEY
+      : provider === 'mistral'
+        ? MISTRAL_COOLDOWN_KEY
+        : GEMINI_COOLDOWN_KEY
   const cached = await getCachedJson<{ until: number }>(key).catch(() => null)
   if (cached && Date.now() < cached.until) {
     if (provider === 'groq') memoryGroqCooldownUntil = cached.until
+    else if (provider === 'mistral') memoryMistralCooldownUntil = cached.until
     else memoryGeminiCooldownUntil = cached.until
     return true
   }
   return false
 }
 
-async function markProviderCooldown(provider: 'groq' | 'gemini', reason: unknown): Promise<void> {
+async function markProviderCooldown(
+  provider: 'groq' | 'mistral' | 'gemini',
+  reason: unknown,
+): Promise<void> {
   const until = Date.now() + COOLDOWN_SECONDS * 1000
   if (provider === 'groq') memoryGroqCooldownUntil = until
+  else if (provider === 'mistral') memoryMistralCooldownUntil = until
   else memoryGeminiCooldownUntil = until
 
-  const key = provider === 'groq' ? GROQ_COOLDOWN_KEY : GEMINI_COOLDOWN_KEY
+  const key =
+    provider === 'groq'
+      ? GROQ_COOLDOWN_KEY
+      : provider === 'mistral'
+        ? MISTRAL_COOLDOWN_KEY
+        : GEMINI_COOLDOWN_KEY
   const message = reason instanceof Error ? reason.message : String(reason)
   console.warn(`[llm] ${provider} rate-limited/failed; cooling down ${COOLDOWN_SECONDS}s:`, message)
   await setCachedJson(key, { until }, COOLDOWN_SECONDS).catch(() => {})
@@ -184,11 +209,11 @@ export function createStructuredModel<T extends z.ZodTypeAny>(
   }
 
   const mistralKey = process.env.MISTRAL_API_KEY
-  if (mistralKey) {
+  if (mistralKey && Date.now() >= memoryMistralCooldownUntil) {
     candidates.push(
       new ChatMistralAI({
         apiKey: mistralKey,
-        model: options.mistralModel ?? 'mistral-large-latest',
+        model: options.mistralModel ?? 'mistral-small-latest',
         temperature,
       }).withStructuredOutput(schema) as unknown as Runnable<BaseLanguageModelInput, z.infer<T>>,
     )
@@ -232,11 +257,11 @@ export function createChatModel(options: StructuredModelOptions = {}) {
   }
 
   const mistralKey = process.env.MISTRAL_API_KEY
-  if (mistralKey) {
+  if (mistralKey && Date.now() >= memoryMistralCooldownUntil) {
     candidates.push(
       new ChatMistralAI({
         apiKey: mistralKey,
-        model: options.mistralModel ?? 'mistral-large-latest',
+        model: options.mistralModel ?? 'mistral-small-latest',
         temperature,
       }),
     )
@@ -275,48 +300,66 @@ export async function* streamChatWithFallback(
   const geminiKey = process.env.GEMINI_API_KEY
 
   if (groqKey && !(await isProviderOnCooldown('groq'))) {
-    try {
-      const groqModel = new ChatGroq({
-        apiKey: groqKey,
-        model: options.groqModel ?? 'llama-3.3-70b-versatile',
-        temperature,
-      })
-      const stream = await groqModel.stream(messages)
-      let yieldedAny = false
-      for await (const chunk of stream) {
-        const text = typeof chunk.content === 'string' ? chunk.content : ''
-        if (text) {
-          yieldedAny = true
-          yield text
+    const modelsToTry = options.groqModel ? [options.groqModel] : [...GROQ_MODELS]
+    let lastGroqError: unknown = null
+
+    for (const modelName of modelsToTry) {
+      try {
+        const groqModel = new ChatGroq({
+          apiKey: groqKey,
+          model: modelName,
+          temperature,
+        })
+        const stream = await groqModel.stream(messages)
+        let yieldedAny = false
+        for await (const chunk of stream) {
+          const text = typeof chunk.content === 'string' ? chunk.content : ''
+          if (text) {
+            yieldedAny = true
+            yield text
+          }
         }
+        if (yieldedAny) return
+      } catch (error) {
+        lastGroqError = error
       }
-      if (yieldedAny) return
-    } catch (error) {
-      await markProviderCooldown('groq', error)
+    }
+
+    if (lastGroqError) {
+      await markProviderCooldown('groq', lastGroqError)
     }
   }
 
   const normalizedMessages = normalizeMessagesForProvider(messages)
 
-  if (mistralKey) {
-    try {
-      const mistralModel = new ChatMistralAI({
-        apiKey: mistralKey,
-        model: options.mistralModel ?? 'mistral-large-latest',
-        temperature,
-      })
-      const mistralStream = await mistralModel.stream(normalizedMessages)
-      let yieldedAny = false
-      for await (const chunk of mistralStream) {
-        const text = typeof chunk.content === 'string' ? chunk.content : ''
-        if (text) {
-          yieldedAny = true
-          yield text
+  if (mistralKey && !(await isProviderOnCooldown('mistral'))) {
+    const mistralModels = options.mistralModel ? [options.mistralModel] : [...MISTRAL_MODELS]
+    let lastMistralError: unknown = null
+
+    for (const modelName of mistralModels) {
+      try {
+        const mistralModel = new ChatMistralAI({
+          apiKey: mistralKey,
+          model: modelName,
+          temperature,
+        })
+        const mistralStream = await mistralModel.stream(normalizedMessages)
+        let yieldedAny = false
+        for await (const chunk of mistralStream) {
+          const text = typeof chunk.content === 'string' ? chunk.content : ''
+          if (text) {
+            yieldedAny = true
+            yield text
+          }
         }
+        if (yieldedAny) return
+      } catch (error) {
+        lastMistralError = error
       }
-      if (yieldedAny) return
-    } catch (error) {
-      console.warn('[llm] Mistral stream failed, checking Gemini fallback:', error)
+    }
+
+    if (lastMistralError) {
+      await markProviderCooldown('mistral', lastMistralError)
     }
   }
 
@@ -356,32 +399,50 @@ export async function invokeStructuredWithFallback<T extends z.ZodTypeAny>(
   const geminiKey = process.env.GEMINI_API_KEY
 
   if (groqKey && !(await isProviderOnCooldown('groq'))) {
-    try {
-      const groqModel = new ChatGroq({
-        apiKey: groqKey,
-        model: options.groqModel ?? 'llama-3.3-70b-versatile',
-        temperature,
-      }).withStructuredOutput(schema)
-      const result = await groqModel.invoke(messages)
-      return schema.parse(result)
-    } catch (error) {
-      await markProviderCooldown('groq', error)
+    const modelsToTry = options.groqModel ? [options.groqModel] : [...GROQ_MODELS]
+    let lastGroqError: unknown = null
+
+    for (const modelName of modelsToTry) {
+      try {
+        const groqModel = new ChatGroq({
+          apiKey: groqKey,
+          model: modelName,
+          temperature,
+        }).withStructuredOutput(schema)
+        const result = await groqModel.invoke(messages)
+        return schema.parse(result)
+      } catch (error) {
+        lastGroqError = error
+      }
+    }
+
+    if (lastGroqError) {
+      await markProviderCooldown('groq', lastGroqError)
     }
   }
 
   const normalizedMessages = normalizeMessagesForProvider(messages)
 
-  if (mistralKey) {
-    try {
-      const mistralModel = new ChatMistralAI({
-        apiKey: mistralKey,
-        model: options.mistralModel ?? 'mistral-large-latest',
-        temperature,
-      }).withStructuredOutput(schema)
-      const mistralResult = await mistralModel.invoke(normalizedMessages)
-      return schema.parse(mistralResult)
-    } catch (error) {
-      console.warn('[llm] Mistral structured invoke failed, checking Gemini fallback:', error)
+  if (mistralKey && !(await isProviderOnCooldown('mistral'))) {
+    const mistralModels = options.mistralModel ? [options.mistralModel] : [...MISTRAL_MODELS]
+    let lastMistralError: unknown = null
+
+    for (const modelName of mistralModels) {
+      try {
+        const mistralModel = new ChatMistralAI({
+          apiKey: mistralKey,
+          model: modelName,
+          temperature,
+        }).withStructuredOutput(schema)
+        const mistralResult = await mistralModel.invoke(normalizedMessages)
+        return schema.parse(mistralResult)
+      } catch (error) {
+        lastMistralError = error
+      }
+    }
+
+    if (lastMistralError) {
+      await markProviderCooldown('mistral', lastMistralError)
     }
   }
 

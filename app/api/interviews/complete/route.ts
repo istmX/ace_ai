@@ -75,7 +75,11 @@ export async function POST(request: Request) {
     const turns = (body?.turns ?? []).filter((t) => t.text.trim().length > 0)
     const candidateTurns = turns.filter((t) => t.speaker === 'You')
     const targetRole = body?.targetRole?.trim() || 'Software Engineer'
-    const totalQuestions = Math.max(1, body?.totalQuestions ?? Math.max(1, candidateTurns.length || DEFAULT_QUESTION_COUNT))
+    const totalQuestions = Math.max(
+      1,
+      candidateTurns.length,
+      body?.totalQuestions ?? DEFAULT_QUESTION_COUNT,
+    )
 
     // Verify resume belongs to user if provided
     let validResumeId: string | null = null
@@ -148,8 +152,35 @@ export async function POST(request: Request) {
     const clampedScore = Math.max(0, Math.min(100, Math.round(report.overallScore)))
     const correctCount = Math.max(
       0,
-      Math.min(candidateTurns.length, Math.round(report.correctAnswersCount)),
+      Math.min(totalQuestions, candidateTurns.length, Math.round(report.correctAnswersCount)),
     )
+
+    // Pick the most substantive candidate turn (longest technical explanation) as strongest
+    let strongestCandidateTurnIndex = -1
+    let maxTurnWords = 0
+    for (let i = 0; i < turns.length; i += 1) {
+      if (turns[i]?.speaker === 'You') {
+        const words = turns[i]!.text.trim().split(/\s+/).length
+        if (words > maxTurnWords) {
+          maxTurnWords = words
+          strongestCandidateTurnIndex = i
+        }
+      }
+    }
+
+    const turnCreateData = turns.map((t, index) => ({
+      turnIndex: index,
+      speaker: t.speaker === 'Ace' ? Speaker.AI : Speaker.CANDIDATE,
+      transcript: t.text.trim(),
+      isCorrect:
+        t.speaker === 'You' && correctCount > 0 && index === strongestCandidateTurnIndex
+          ? true
+          : undefined,
+      turnFeedback:
+        t.speaker === 'You' && correctCount > 0 && index === strongestCandidateTurnIndex
+          ? (report.strengths[0] ?? 'Strong, detailed technical explanation.')
+          : undefined,
+    }))
 
     const existingInterview = body?.interviewId
       ? await prisma.interview.findFirst({
@@ -157,13 +188,6 @@ export async function POST(request: Request) {
           select: { id: true },
         })
       : null
-
-    const turnCreateData = turns.map((t, index) => ({
-      turnIndex: index,
-      speaker: t.speaker === 'Ace' ? Speaker.AI : Speaker.CANDIDATE,
-      transcript: t.text.trim(),
-      isCorrect: t.speaker === 'You' && index <= correctCount * 2 ? true : undefined,
-    }))
 
     const interview = existingInterview
       ? await prisma.interview.update({
