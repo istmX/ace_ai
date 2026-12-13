@@ -19,6 +19,7 @@ export function stripFillerWords(text: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .replace(LEADING_DISCOURSE_FILLER_REGEX, '')
+    .replace(/\s+\blike\b[,.]*$/i, '')
     .replace(/^[,.\s-]+/, '')
     .trim()
 

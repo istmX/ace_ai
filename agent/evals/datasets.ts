@@ -157,6 +157,38 @@ export const INTERVIEW_EVAL_CASES: InterviewEvalCase[] = [
       forbidHollowPraiseOnShortAnswer: true,
     },
   },
+  {
+    id: 'hinglish-empathy-pivot',
+    name: 'Hinglish mode shows warm empathy and pivots in Roman script on "nahi pata"',
+    mode: 'duration',
+    language: 'hinglish',
+    targetRole: 'Frontend Engineer',
+    sessionBrief: [
+      'Target Role: Frontend Engineer',
+      'Interview Type: Resume-based',
+      'Mode: Duration-based (5 min)',
+      'Stage: Introduction is COMPLETE after Turn 0.',
+    ].join('\n'),
+    history: [
+      {
+        role: 'assistant',
+        content: 'Next.js mein server components aur client boundaries kaise decide kiye?',
+      },
+    ],
+    turnContext:
+      'EMPATHY & RESONANCE REQUIRED: Candidate said they do not know. Reassure warmly in Hinglish and pivot to "Design tokens, Tailwind CSS & visual hierarchy".',
+    candidateInput: 'Mujhe nahi pata server components internal mein kaise kaam karte hain.',
+    expectations: {
+      maxSentences: 4,
+      maxQuestionMarks: 1,
+      forbidMarkdown: true,
+      forbidDevanagari: true,
+      forbidRepeatGreeting: true,
+      requireEmpathyAndPivot: {
+        forbiddenTopicWords: ['server components', 'client boundaries'],
+      },
+    },
+  },
 ]
 
 export const REPORT_EVAL_CASES: ReportEvalCase[] = [
