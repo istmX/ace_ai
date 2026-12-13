@@ -93,6 +93,7 @@ export function LiveInterviewRoom() {
   const openingPromiseRef = useRef<Promise<string> | null>(null)
   const turnsRef = useRef<RoomTurn[]>([])
   const turnSeqRef = useRef(0)
+  const questionIndexRef = useRef(0)
 
   const targetRole = setup?.targetRole ?? 'Software Engineer'
   const interviewMode = setup?.interviewMode ?? 'duration'
@@ -369,11 +370,14 @@ export function LiveInterviewRoom() {
         turnsRef.current = withAiTurn
         setTurns(withAiTurn)
         const wasFinalQuestion =
-          interviewMode === 'questions' && questionIndex >= totalQuestions
+          interviewMode === 'questions' && questionIndexRef.current >= totalQuestions
         if (!wasFinalQuestion) {
-          setQuestionIndex((q) =>
-            interviewMode === 'questions' ? Math.min(totalQuestions, q + 1) : q + 1,
-          )
+          const nextQ =
+            interviewMode === 'questions'
+              ? Math.min(totalQuestions, questionIndexRef.current + 1)
+              : questionIndexRef.current + 1
+          questionIndexRef.current = nextQ
+          setQuestionIndex(nextQ)
         }
         await speakAce(finalReply)
         if (wasFinalQuestion) {

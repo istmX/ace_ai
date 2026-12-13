@@ -14,6 +14,7 @@ const DEVANAGARI_REGEX = /[\u0900-\u097F]/
 const MARKDOWN_REGEX = /(^|\n)\s*[-*#]\s|\*\*|```/
 const REPEAT_GREETING_REGEX =
   /\b(thanks for joining|thanks for applying|introduce yourself|share (?:a )?(?:quick|brief) overview of your background)\b/i
+const HOLLOW_PRAISE_REGEX = /^(nice|great|awesome|amazing|excellent|impressive)[!.,\s]/i
 const EMPATHY_REGEX =
   /\b(no worries|totally fine|that's okay|all good|koi baat nahi|bilkul normal|fair enough|let's move|switch gears|next dekhte)\b/i
 
@@ -70,6 +71,14 @@ export function scoreInterviewTurnOutput(
   if (testCase.expectations.forbidRepeatGreeting && REPEAT_GREETING_REGEX.test(trimmed)) {
     score -= 35
     failures.push('Repeated opening greeting or intro request after Turn 0')
+  }
+
+  if (
+    testCase.expectations.forbidHollowPraiseOnShortAnswer &&
+    HOLLOW_PRAISE_REGEX.test(trimmed)
+  ) {
+    score -= 25
+    failures.push('Gave hollow praise ("Nice"/"Great") to a 1-word answer')
   }
 
   if (testCase.expectations.requireEmpathyAndPivot) {

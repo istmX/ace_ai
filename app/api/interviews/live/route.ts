@@ -203,12 +203,23 @@ export async function POST(request: Request) {
           ? (baseTopicIndex + 1) % topics.length
           : baseTopicIndex
       const turnWithinTopic = turnCount % maxTurnsPerTopic
-      const activeTopic = topics[topicIndex] ?? (body?.targetRole ? `Role: ${body.targetRole}` : null)
+      const rawActiveTopic =
+        topics[topicIndex] ?? (body?.targetRole ? `${body.targetRole}` : null)
+      const activeTopic = rawActiveTopic
+        ? rawActiveTopic.replace(/^(Project|Experience|Skill|Education):\s*/i, '')
+        : null
+      const cleanTopics = topics.map((t) =>
+        t.replace(/^(Project|Experience|Skill|Education):\s*/i, ''),
+      )
       const shouldPivot =
         topics.length > 1 && (candidateUnsure || (turnCount > 0 && turnWithinTopic === 0))
 
-      // On topic pivot, retrieve chunks for the NEW topic rather than the old answer
-      const retrievalQuery = shouldPivot && activeTopic ? activeTopic : `${body?.targetRole ?? ''} ${message}`
+      // Always include targetRole + JD keywords so RAG retrieves role-relevant parts of each project
+      const jdSnippet = (body?.jobDescription ?? '').slice(0, 180)
+      const retrievalQuery =
+        shouldPivot && activeTopic
+          ? `${body?.targetRole ?? ''} ${activeTopic} ${jdSnippet}`.trim()
+          : `${body?.targetRole ?? ''} ${jdSnippet} ${message}`.trim()
       const chunkLimit = interviewMode === 'questions' ? 1 : 2
       const resumeChunks = body?.resumeId
         ? await retrieveRelevantChunks(body.resumeId, retrievalQuery, chunkLimit).catch(() => [])
@@ -239,10 +250,10 @@ export async function POST(request: Request) {
         : ''
 
       const topicDirective = activeTopic
-        ? `Topic Control:\n- Topics: ${topics.join(' | ')}\n- Current target topic: ${activeTopic}\n- ${
+        ? `Topic Control:\n- Topics: ${cleanTopics.join(' | ')}\n- Current target topic: ${activeTopic}\n- ${
             shouldPivot
-              ? `PIVOT NOW: Switch cleanly to "${activeTopic}". Do NOT ask more questions about the previous topic.`
-              : 'Acknowledge their answer briefly, then ask ONE focused question aligned with the target role and current topic.'
+              ? `PIVOT NOW: Switch cleanly to "${activeTopic}" and ask a question strictly relevant to "${body?.targetRole || 'the target role'}" and the Job Description. Do NOT ask more questions about the previous topic.`
+              : `Acknowledge their answer briefly, then ask ONE focused question on "${activeTopic}" strictly relevant to "${body?.targetRole || 'the target role'}" and the Job Description.`
           }`
         : ''
 

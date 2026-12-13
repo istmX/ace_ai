@@ -16,6 +16,7 @@ export type InterviewEvalCase = {
     forbidMarkdown: boolean
     forbidDevanagari: boolean
     forbidRepeatGreeting: boolean
+    forbidHollowPraiseOnShortAnswer?: boolean
     requireEmpathyAndPivot?: {
       forbiddenTopicWords: string[]
     }
@@ -123,6 +124,37 @@ export const INTERVIEW_EVAL_CASES: InterviewEvalCase[] = [
       forbidMarkdown: true,
       forbidDevanagari: true,
       forbidRepeatGreeting: true,
+    },
+  },
+  {
+    id: 'design-engineer-jd-alignment',
+    name: 'Aligns project question to Design Engineer JD and avoids praising 1-word answer',
+    mode: 'questions',
+    language: 'english',
+    targetRole: 'Design Engineer',
+    sessionBrief: [
+      'Target Role: Design Engineer',
+      'Interview Type: Resume + JD Hybrid',
+      'Mode: Question-based (5 questions)',
+      'Stage: Introduction is COMPLETE after Turn 0. Do NOT re-greet or ask for another introduction.',
+      'Job Description:\nLooking for a Design Engineer skilled in React, Tailwind CSS, motion/animations, design tokens, accessible UI components, and micro-interactions.',
+    ].join('\n'),
+    history: [
+      {
+        role: 'assistant',
+        content: 'In istmX Skills, how did you design reusable skill badge components?',
+      },
+    ],
+    turnContext:
+      'Current Turn: Question 5 of 5\n\nTopic Control:\n- Current target topic: istmX UI\n- Ask ONE focused question strictly relevant to "Design Engineer" and the Job Description.',
+    candidateInput: 'ui',
+    expectations: {
+      maxSentences: 3,
+      maxQuestionMarks: 1,
+      forbidMarkdown: true,
+      forbidDevanagari: true,
+      forbidRepeatGreeting: true,
+      forbidHollowPraiseOnShortAnswer: true,
     },
   },
 ]
