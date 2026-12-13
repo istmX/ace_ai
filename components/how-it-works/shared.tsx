@@ -40,14 +40,14 @@ export function Swap({ children, className = '' }: { children: string; className
 export function useTicker(active: boolean, ms: number) {
   const [tick, setTick] = useState(0)
   useEffect(() => {
-    if (!active) {
-      setTick(0)
-      return
-    }
+    if (!active) return
     const id = setInterval(() => setTick((t) => t + 1), ms)
-    return () => clearInterval(id)
+    return () => {
+      clearInterval(id)
+      setTick(0)
+    }
   }, [active, ms])
-  return tick
+  return active ? tick : 0
 }
 
 export function LogoTile({ size }: { size: number }) {

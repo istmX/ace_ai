@@ -371,12 +371,9 @@ function InterviewScoreCard({
   const [displayScore, setDisplayScore] = useState(reducedMotion ? safeScore : 0)
 
   useEffect(() => {
-    setDisplayScore(reducedMotion ? safeScore : 0)
-    if (reducedMotion) return
-
     const frame = window.requestAnimationFrame(() => setDisplayScore(safeScore))
     return () => window.cancelAnimationFrame(frame)
-  }, [reducedMotion, safeScore])
+  }, [safeScore])
 
   return (
     <motion.aside
@@ -547,7 +544,10 @@ export function InterviewDemoCard({
     : { z: lift, y: rise, scale }
 
   useEffect(() => {
-    setElapsedSeconds(Math.max(0, Math.floor(elapsed)))
+    const frame = window.requestAnimationFrame(() => {
+      setElapsedSeconds(Math.max(0, Math.floor(elapsed)))
+    })
+    return () => window.cancelAnimationFrame(frame)
   }, [elapsed])
 
   useEffect(() => {

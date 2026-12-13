@@ -89,6 +89,7 @@ export function LiveInterviewRoom() {
   const micEnabledRef = useRef(true)
   const isPausedRef = useRef(false)
   const hinglishCleanupRef = useRef<(() => void) | null>(null)
+  const openingPromiseRef = useRef<Promise<string> | null>(null)
 
   const targetRole = setup?.targetRole ?? 'Software Engineer'
   const interviewMode = setup?.interviewMode ?? 'duration'
@@ -128,12 +129,46 @@ export function LiveInterviewRoom() {
   }, [hasJoined, isPaused, isFinishing, completion])
 
   useEffect(() => {
+    if (!openingPromiseRef.current) {
+      openingPromiseRef.current = fetch('/api/interviews/live', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          isOpening: true,
+          resumeId: setup?.resumeId ?? undefined,
+          targetRole,
+          interviewType: setup?.interviewType,
+          jobDescription: setup?.jobDescription,
+          interviewMode,
+          questionCount: totalQuestions,
+          durationMinutes,
+          language,
+        }),
+      })
+        .then(async (response) => {
+          if (!response.ok || !response.body) {
+            const err = (await response.json().catch(() => null)) as { error?: string } | null
+            throw new Error(err?.error ?? 'Unable to generate opening question')
+          }
+          const reader = response.body.getReader()
+          const decoder = new TextDecoder()
+          let reply = ''
+          while (true) {
+            const { done, value } = await reader.read()
+            if (done) break
+            reply += decoder.decode(value, { stream: true })
+          }
+          return reply.trim()
+        })
+    }
+
     return () => {
       if (silenceTimerRef.current !== null) {
         window.clearTimeout(silenceTimerRef.current)
       }
       hinglishCleanupRef.current?.()
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   function clearSilenceTimer() {
@@ -337,45 +372,16 @@ export function LiveInterviewRoom() {
     setErrorMessage(null)
 
     try {
-      const response = await fetch('/api/interviews/live', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          isOpening: true,
-          resumeId: setup?.resumeId ?? undefined,
-          targetRole,
-          interviewType: setup?.interviewType,
-          jobDescription: setup?.jobDescription,
-          interviewMode,
-          questionCount: totalQuestions,
-          durationMinutes,
-          language,
-        }),
-      })
+      const finalReply = openingPromiseRef.current
+        ? await openingPromiseRef.current
+        : ''
 
-      if (!response.ok || !response.body) {
-        const err = (await response.json().catch(() => null)) as { error?: string } | null
-        throw new Error(err?.error ?? 'Unable to generate opening question')
-      }
-
-      const reader = response.body.getReader()
-      const decoder = new TextDecoder()
-      let reply = ''
-
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        reply += decoder.decode(value, { stream: true })
-        setStreamingReply(reply)
-      }
-
-      const finalReply = reply.trim()
-      setStreamingReply('')
       if (finalReply) {
         setTurns([{ id: 'q-1', speaker: 'Ace', text: finalReply }])
         await speakAce(finalReply)
       }
     } catch (error) {
+      openingPromiseRef.current = null
       setErrorMessage(error instanceof Error ? error.message : 'Unable to start interview')
     } finally {
       isStreamingAiRef.current = false
