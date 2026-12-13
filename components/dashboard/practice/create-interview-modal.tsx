@@ -25,15 +25,19 @@ import { streamResumePdf } from '@/lib/api/resume'
 import { usePracticeStore, type PersistedInterviewSetup } from '@/store/practice-store'
 import { useResumeStore, useResumes } from '@/store/resume-store'
 
-const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1]
+import {
+  DEFAULT_DURATION_MINUTES,
+  DEFAULT_QUESTION_COUNT,
+  DURATION_OPTIONS,
+  INTERVIEW_LANGUAGES,
+  INTERVIEW_MODES,
+  INTERVIEW_TYPES,
+  QUESTION_COUNTS,
+  type InterviewLanguage,
+  type InterviewMode,
+} from '@/lib/constants'
 
-const INTERVIEW_TYPES = [
-  'Resume-based',
-  'Resume + JD Hybrid',
-  'Job Role',
-  'System Design',
-  'Behavioral',
-] as const
+const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1]
 
 type CreateInterviewModalProps = {
   open: boolean
@@ -66,8 +70,12 @@ export function CreateInterviewModal({
   const [bgError, setBgError] = useState<string | null>(null)
 
   const [interviewType, setInterviewType] = useState<string>(INTERVIEW_TYPES[1])
-  const [targetRole, setTargetRole] = useState('Full-Stack AI Engineer')
+  const [targetRole, setTargetRole] = useState('')
   const [jobDescription, setJobDescription] = useState('')
+  const [interviewMode, setInterviewMode] = useState<InterviewMode>('duration')
+  const [questionCount, setQuestionCount] = useState<number>(DEFAULT_QUESTION_COUNT)
+  const [durationMinutes, setDurationMinutes] = useState<number>(DEFAULT_DURATION_MINUTES)
+  const [language, setLanguage] = useState<InterviewLanguage>('english')
 
   useEffect(() => {
     if (!open) return
@@ -159,6 +167,8 @@ export function CreateInterviewModal({
     }
 
     onCreated({
+      sessionId: crypto.randomUUID(),
+      interviewId: null,
       resumeId: activeResumeId,
       resumeName: activeResumeName || 'Resume.pdf',
       fileSize:
@@ -168,6 +178,10 @@ export function CreateInterviewModal({
       interviewType,
       targetRole: targetRole.trim() || 'Software Engineer',
       jobDescription: jobDescription.trim(),
+      interviewMode,
+      questionCount,
+      durationMinutes,
+      language,
       extracted: activeExtracted,
       isProcessingInBackground: resumeMode === 'upload' && bgProcessing,
     })
@@ -388,7 +402,7 @@ export function CreateInterviewModal({
                     tone="light"
                     value={targetRole}
                     onChange={(e) => setTargetRole(e.target.value)}
-                    placeholder="e.g. Senior Frontend Engineer"
+                    placeholder="e.g. Full-Stack Engineer"
                   />
 
                   <Textarea
@@ -399,6 +413,118 @@ export function CreateInterviewModal({
                     placeholder="Paste the job description, key responsibilities, and required stack..."
                     helperText="Ace cross-questions you against both your resume and this job description."
                   />
+
+                  <div className="space-y-4">
+                    <div>
+                      <span className="mb-2 block font-mono text-xs font-medium text-neutral-700">
+                        Interview pacing
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {INTERVIEW_MODES.map((mode) => {
+                          const active = interviewMode === mode.id
+                          return (
+                            <button
+                              key={mode.id}
+                              type="button"
+                              onClick={() => setInterviewMode(mode.id)}
+                              className={`cursor-pointer rounded-xl border px-3 py-1.5 font-mono text-xs transition-colors ${
+                                active
+                                  ? 'border-brand bg-brand/10 font-medium text-brand'
+                                  : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100'
+                              }`}
+                            >
+                              {mode.label}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      {interviewMode === 'duration' ? (
+                        <div>
+                          <span className="mb-2 block font-mono text-xs font-medium text-neutral-700">
+                            Duration
+                          </span>
+                          <div className="flex flex-wrap gap-2">
+                            {DURATION_OPTIONS.map((mins) => {
+                              const active = durationMinutes === mins
+                              return (
+                                <button
+                                  key={mins}
+                                  type="button"
+                                  onClick={() => setDurationMinutes(mins)}
+                                  className={`cursor-pointer rounded-xl border px-3 py-1.5 font-mono text-xs transition-colors ${
+                                    active
+                                      ? 'border-brand bg-brand/10 font-medium text-brand'
+                                      : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100'
+                                  }`}
+                                >
+                                  {mins} min
+                                </button>
+                              )
+                            })}
+                          </div>
+                          <p className="mt-1.5 font-mono text-[11px] text-neutral-500">
+                            Ace covers as many questions as fit within {durationMinutes} min.
+                          </p>
+                        </div>
+                      ) : (
+                        <div>
+                          <span className="mb-2 block font-mono text-xs font-medium text-neutral-700">
+                            Questions
+                          </span>
+                          <div className="flex flex-wrap gap-2">
+                            {QUESTION_COUNTS.map((count) => {
+                              const active = questionCount === count
+                              return (
+                                <button
+                                  key={count}
+                                  type="button"
+                                  onClick={() => setQuestionCount(count)}
+                                  className={`cursor-pointer rounded-xl border px-3 py-1.5 font-mono text-xs transition-colors ${
+                                    active
+                                      ? 'border-brand bg-brand/10 font-medium text-brand'
+                                      : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100'
+                                  }`}
+                                >
+                                  {count} Qs
+                                </button>
+                              )
+                            })}
+                          </div>
+                          <p className="mt-1.5 font-mono text-[11px] text-neutral-500">
+                            Ace asks exactly {questionCount} focused questions.
+                          </p>
+                        </div>
+                      )}
+
+                      <div>
+                        <span className="mb-2 block font-mono text-xs font-medium text-neutral-700">
+                          Language
+                        </span>
+                        <div className="flex flex-wrap gap-2">
+                          {INTERVIEW_LANGUAGES.map((lang) => {
+                            const active = language === lang.id
+                            return (
+                              <button
+                                key={lang.id}
+                                type="button"
+                                onClick={() => setLanguage(lang.id)}
+                                className={`cursor-pointer rounded-xl border px-3 py-1.5 font-mono text-xs transition-colors ${
+                                  active
+                                    ? 'border-brand bg-brand/10 font-medium text-brand'
+                                    : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100'
+                                }`}
+                              >
+                                {lang.label}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -410,8 +536,12 @@ export function CreateInterviewModal({
                         {targetRole || 'Software Engineer'} · {interviewType}
                       </p>
                       <p className="mt-0.5 font-mono text-xs text-neutral-600">
-                        Resume: {activeResumeName}
-                        {jobDescription ? ` · JD attached (${jobDescription.length} chars)` : ' · No JD attached'}
+                        Resume: {activeResumeName} ·{' '}
+                        {interviewMode === 'duration'
+                          ? `${durationMinutes} min session`
+                          : `${questionCount} questions`}{' '}
+                        · {language === 'hinglish' ? 'Hinglish' : 'English'}
+                        {jobDescription ? ` · JD attached` : ' · No JD attached'}
                       </p>
                     </div>
                     <span className="rounded-full bg-white px-3 py-1 font-mono text-xs font-medium text-brand shadow-xs">

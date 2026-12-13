@@ -2,16 +2,19 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { useQueryClient } from '@tanstack/react-query'
 import { CommitStrategy, useScribe } from '@elevenlabs/react'
 import axios, { AxiosError } from 'axios'
 import { AnimatePresence, motion } from 'motion/react'
 import {
+  IconAlertCircle,
   IconCheck,
+  IconLoader2,
   IconMicrophone,
   IconMicrophoneOff,
+  IconPhoneOff,
   IconPlayerPause,
   IconPlayerPlay,
-  IconPlayerStop,
   IconSend,
   IconSparkles,
   IconUser,
@@ -20,14 +23,21 @@ import {
   IconX,
 } from '@tabler/icons-react'
 import { Button } from '@/components/ui/button'
+import {
+  DASHBOARD_INSIGHTS_QUERY_KEY,
+  USER_INTERVIEWS_QUERY_KEY,
+} from '@/hooks/use-dashboard'
 import { useWebRtcMedia } from '@/hooks/use-webrtc'
+import {
+  DEFAULT_DURATION_MINUTES,
+  DEFAULT_QUESTION_COUNT,
+  SARAH_VOICE_ID,
+  SILENCE_AUTO_SEND_MS,
+  WAVE_BARS,
+  type InterviewLanguage,
+} from '@/lib/constants'
 import { SpeechChunkBuffer, stripFillerWords } from '@/lib/speech-buffer'
 import { usePracticeStore } from '@/store/practice-store'
-
-const SILENCE_AUTO_SEND_MS = 3000
-const SARAH_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'
-const TOTAL_QUESTIONS = 5
-const WAVE_BARS = [14, 22, 16, 28, 18, 26, 12, 24, 18, 14]
 
 type RoomTurn = {
   id: string
@@ -35,11 +45,15 @@ type RoomTurn = {
   text: string
 }
 
-type CompletionSummary = {
-  score: number
-  questionNumber: number
+type CompletionReport = {
+  overallScore: number
   strengths: string[]
-  nextStep: string
+  areasOfImprovement: string[]
+  topicSummary: string
+  correctAnswersCount: number
+  totalQuestions: number
+  creditsCharged: number
+  creditsBalance: number | null
 }
 
 function formatTimer(seconds: number): string {
@@ -50,7 +64,11 @@ function formatTimer(seconds: number): string {
 
 export function LiveInterviewRoom() {
   const router = useRouter()
-  const setup = usePracticeStore((s) => s.setup)
+  const queryClient = useQueryClient()
+  const activeSession = usePracticeStore((s) => s.activeSession)
+  const setupFallback = usePracticeStore((s) => s.setup)
+  const clearSession = usePracticeStore((s) => s.clearSession)
+  const setup = activeSession ?? setupFallback
   const {
     videoRef,
     cameraEnabled,
@@ -68,40 +86,94 @@ export function LiveInterviewRoom() {
   const silenceTimerRef = useRef<number | null>(null)
   const isSpeakingRef = useRef(false)
   const isStreamingAiRef = useRef(false)
+  const micEnabledRef = useRef(true)
+  const isPausedRef = useRef(false)
+  const hinglishCleanupRef = useRef<(() => void) | null>(null)
+  const openingPromiseRef = useRef<Promise<string> | null>(null)
+  const turnsRef = useRef<RoomTurn[]>([])
 
   const targetRole = setup?.targetRole ?? 'Software Engineer'
-  const openingQuestion = `Hi! I'm Ace. Let's start with a quick introduction—walk me through your background for ${targetRole}.`
+  const interviewMode = setup?.interviewMode ?? 'duration'
+  const totalQuestions = setup?.questionCount ?? DEFAULT_QUESTION_COUNT
+  const durationMinutes = setup?.durationMinutes ?? DEFAULT_DURATION_MINUTES
+  const language: InterviewLanguage = setup?.language === 'hinglish' ? 'hinglish' : 'english'
 
   const [hasJoined, setHasJoined] = useState(false)
   const [isPaused, setIsPaused] = useState(false)
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [questionIndex, setQuestionIndex] = useState(1)
-  const [turns, setTurns] = useState<RoomTurn[]>([
-    { id: 'q-1', speaker: 'Ace', text: openingQuestion },
-  ])
+  const [turns, setTurns] = useState<RoomTurn[]>([])
   const [partialText, setPartialText] = useState('')
   const [committedText, setCommittedText] = useState('')
   const [manualInput, setManualInput] = useState('')
   const [isStreamingAi, setIsStreamingAi] = useState(false)
   const [streamingReply, setStreamingReply] = useState('')
   const [isSpeaking, setIsSpeaking] = useState(false)
-  const [completion, setCompletion] = useState<CompletionSummary | null>(null)
+  const [isFinishing, setIsFinishing] = useState(false)
+  const [completion, setCompletion] = useState<CompletionReport | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!hasJoined || isPaused || completion) return
+    micEnabledRef.current = micEnabled
+  }, [micEnabled])
+
+  useEffect(() => {
+    isPausedRef.current = isPaused
+  }, [isPaused])
+
+  useEffect(() => {
+    turnsRef.current = turns
+  }, [turns])
+
+  useEffect(() => {
+    if (!hasJoined || isPaused || isFinishing || completion) return
     const id = window.setInterval(() => {
       setElapsedSeconds((s) => s + 1)
     }, 1000)
     return () => window.clearInterval(id)
-  }, [hasJoined, isPaused, completion])
+  }, [hasJoined, isPaused, isFinishing, completion])
 
   useEffect(() => {
+    if (!openingPromiseRef.current) {
+      openingPromiseRef.current = fetch('/api/interviews/live', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          isOpening: true,
+          resumeId: setup?.resumeId ?? undefined,
+          targetRole,
+          interviewType: setup?.interviewType,
+          jobDescription: setup?.jobDescription,
+          interviewMode,
+          questionCount: totalQuestions,
+          durationMinutes,
+          language,
+        }),
+      })
+        .then(async (response) => {
+          if (!response.ok || !response.body) {
+            const err = (await response.json().catch(() => null)) as { error?: string } | null
+            throw new Error(err?.error ?? 'Unable to generate opening question')
+          }
+          const reader = response.body.getReader()
+          const decoder = new TextDecoder()
+          let reply = ''
+          while (true) {
+            const { done, value } = await reader.read()
+            if (done) break
+            reply += decoder.decode(value, { stream: true })
+          }
+          return reply.trim()
+        })
+    }
+
     return () => {
       if (silenceTimerRef.current !== null) {
         window.clearTimeout(silenceTimerRef.current)
       }
+      hinglishCleanupRef.current?.()
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   function clearSilenceTimer() {
@@ -113,8 +185,16 @@ export function LiveInterviewRoom() {
 
   function armSilenceTimer() {
     clearSilenceTimer()
+    if (!micEnabledRef.current || isPausedRef.current) return
     silenceTimerRef.current = window.setTimeout(() => {
-      if (isSpeakingRef.current || isStreamingAiRef.current || isPaused) return
+      if (
+        !micEnabledRef.current ||
+        isPausedRef.current ||
+        isSpeakingRef.current ||
+        isStreamingAiRef.current
+      ) {
+        return
+      }
       chunkBufferRef.current.flush()
       const spoken = fullTranscriptRef.current.trim()
       if (!spoken) return
@@ -130,13 +210,27 @@ export function LiveInterviewRoom() {
     modelId: 'scribe_v3_live',
     commitStrategy: CommitStrategy.VAD,
     onPartialTranscript: (data) => {
-      if (isSpeakingRef.current || isStreamingAiRef.current || isPaused) return
+      if (
+        !micEnabledRef.current ||
+        isPausedRef.current ||
+        isSpeakingRef.current ||
+        isStreamingAiRef.current
+      ) {
+        return
+      }
       const clean = stripFillerWords(data.text)
       setPartialText(clean)
       if (clean) armSilenceTimer()
     },
     onCommittedTranscript: (data) => {
-      if (isSpeakingRef.current || isStreamingAiRef.current || isPaused) return
+      if (
+        !micEnabledRef.current ||
+        isPausedRef.current ||
+        isSpeakingRef.current ||
+        isStreamingAiRef.current
+      ) {
+        return
+      }
       const segment = stripFillerWords(data.text)
       if (!segment) return
 
@@ -214,23 +308,34 @@ export function LiveInterviewRoom() {
     setErrorMessage(null)
 
     const userTurnId = `u-${Date.now()}`
-    const historyForApi = turns.map((t) => ({
+    const currentTurns = turnsRef.current
+    const historyForApi = currentTurns.map((t) => ({
       role: t.speaker === 'Ace' ? ('assistant' as const) : ('user' as const),
       content: t.text,
     }))
 
-    setTurns((prev) => [...prev, { id: userTurnId, speaker: 'You', text: clean }])
+    const withUserTurn: RoomTurn[] = [
+      ...currentTurns,
+      { id: userTurnId, speaker: 'You', text: clean },
+    ]
+    turnsRef.current = withUserTurn
+    setTurns(withUserTurn)
 
     try {
       const response = await fetch('/api/interviews/live', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          message: setup?.jobDescription
-            ? `${clean}\n\n[Job Description Context]: ${setup.jobDescription}`
-            : clean,
+          message: clean,
           history: historyForApi,
           resumeId: setup?.resumeId ?? undefined,
+          targetRole,
+          interviewType: setup?.interviewType,
+          jobDescription: setup?.jobDescription,
+          interviewMode,
+          questionCount: totalQuestions,
+          durationMinutes,
+          language,
         }),
       })
 
@@ -253,11 +358,15 @@ export function LiveInterviewRoom() {
       const finalReply = reply.trim()
       setStreamingReply('')
       if (finalReply) {
-        setTurns((prev) => [
-          ...prev,
+        const withAiTurn: RoomTurn[] = [
+          ...turnsRef.current,
           { id: `a-${Date.now()}`, speaker: 'Ace', text: finalReply },
-        ])
-        setQuestionIndex((q) => Math.min(TOTAL_QUESTIONS, q + 1))
+        ]
+        turnsRef.current = withAiTurn
+        setTurns(withAiTurn)
+        setQuestionIndex((q) =>
+          interviewMode === 'questions' ? Math.min(totalQuestions, q + 1) : q + 1,
+        )
         await speakAce(finalReply)
       }
     } catch (error) {
@@ -269,53 +378,243 @@ export function LiveInterviewRoom() {
     }
   }
 
+  async function requestAiOpening() {
+    isStreamingAiRef.current = true
+    setIsStreamingAi(true)
+    setStreamingReply('')
+    setErrorMessage(null)
+
+    try {
+      const finalReply = openingPromiseRef.current
+        ? await openingPromiseRef.current
+        : ''
+
+      if (finalReply) {
+        const openingTurn: RoomTurn[] = [{ id: 'q-1', speaker: 'Ace', text: finalReply }]
+        turnsRef.current = openingTurn
+        setTurns(openingTurn)
+        await speakAce(finalReply)
+      }
+    } catch (error) {
+      openingPromiseRef.current = null
+      setErrorMessage(error instanceof Error ? error.message : 'Unable to start interview')
+    } finally {
+      isStreamingAiRef.current = false
+      setIsStreamingAi(false)
+      setStreamingReply('')
+    }
+  }
+
+  async function startHinglishWhisperLoop() {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    const audioCtx = new AudioContext()
+    const source = audioCtx.createMediaStreamSource(stream)
+    const analyser = audioCtx.createAnalyser()
+    analyser.fftSize = 512
+    source.connect(analyser)
+    const data = new Uint8Array(analyser.frequencyBinCount)
+
+    let chunks: BlobPart[] = []
+    let recorder = new MediaRecorder(stream)
+    let hasSpeech = false
+    let lastSpeechAt = Date.now()
+    let stopped = false
+
+    const startNewSegment = () => {
+      if (stopped) return
+      chunks = []
+      hasSpeech = false
+      recorder = new MediaRecorder(stream)
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data)
+      }
+      recorder.onstop = async () => {
+        const recorded = chunks
+        chunks = []
+        if (stopped || recorded.length === 0) return
+        const blob = new Blob(recorded, { type: recorder.mimeType || 'audio/webm' })
+        startNewSegment()
+        if (blob.size < 1200) return
+        try {
+          const formData = new FormData()
+          formData.append('audio', blob, 'speech.webm')
+          formData.append('language', 'hinglish')
+          const { data: sttData } = await axios.post<{ text: string }>('/api/voice/stt', formData)
+          const clean = stripFillerWords(sttData.text ?? '')
+          if (clean && micEnabledRef.current && !isPausedRef.current) {
+            void sendAnswerToAi(clean)
+          }
+        } catch {
+          // Ignore transient STT segment failure and continue listening
+        }
+      }
+      recorder.start(250)
+    }
+
+    startNewSegment()
+
+    const intervalId = window.setInterval(() => {
+      if (
+        stopped ||
+        !micEnabledRef.current ||
+        isPausedRef.current ||
+        isSpeakingRef.current ||
+        isStreamingAiRef.current
+      ) {
+        return
+      }
+      analyser.getByteTimeDomainData(data)
+      let sum = 0
+      for (let i = 0; i < data.length; i += 1) {
+        const v = (data[i]! - 128) / 128
+        sum += v * v
+      }
+      const rms = Math.sqrt(sum / data.length)
+      if (rms > 0.022) {
+        hasSpeech = true
+        lastSpeechAt = Date.now()
+        setPartialText('Listening...')
+      } else if (hasSpeech && Date.now() - lastSpeechAt >= SILENCE_AUTO_SEND_MS) {
+        hasSpeech = false
+        setPartialText('')
+        if (recorder.state === 'recording') {
+          recorder.stop()
+        }
+      }
+    }, 150)
+
+    hinglishCleanupRef.current = () => {
+      stopped = true
+      window.clearInterval(intervalId)
+      if (recorder.state === 'recording') recorder.stop()
+      stream.getTracks().forEach((t) => t.stop())
+      void audioCtx.close()
+    }
+  }
+
   async function handleJoinRoom() {
     setErrorMessage(null)
     setHasJoined(true)
     await startMic()
 
-    try {
-      const { data } = await axios.get<{ token: string }>('/api/voice/stt-token')
-      await scribe.connect({
-        token: data.token,
-        microphone: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      })
-    } catch (error) {
-      const msg =
-        error instanceof AxiosError
-          ? (error.response?.data as { error?: string } | undefined)?.error ?? error.message
-          : 'Could not connect live STT'
-      setErrorMessage(msg)
+    if (language === 'hinglish') {
+      try {
+        await startHinglishWhisperLoop()
+      } catch (error) {
+        setErrorMessage(error instanceof Error ? error.message : 'Could not start Hinglish mic')
+      }
+    } else {
+      try {
+        const { data } = await axios.get<{ token: string }>('/api/voice/stt-token')
+        await scribe.connect({
+          token: data.token,
+          microphone: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        })
+      } catch (error) {
+        const msg =
+          error instanceof AxiosError
+            ? (error.response?.data as { error?: string } | undefined)?.error ?? error.message
+            : 'Could not connect live STT'
+        setErrorMessage(msg)
+      }
     }
 
-    void speakAce(openingQuestion)
+    void requestAiOpening()
   }
 
-  function handleEndInterview() {
+  function handleToggleMic() {
+    if (micEnabled) {
+      micEnabledRef.current = false
+      clearSilenceTimer()
+      setPartialText('')
+    } else {
+      micEnabledRef.current = true
+    }
+    toggleMic()
+  }
+
+  function handleTogglePause() {
+    setIsPaused((prev) => {
+      const next = !prev
+      isPausedRef.current = next
+      if (next) {
+        clearSilenceTimer()
+        setPartialText('')
+        audioRef.current?.pause()
+      }
+      return next
+    })
+  }
+
+  async function handleEndInterview() {
     clearSilenceTimer()
+    hinglishCleanupRef.current?.()
+    hinglishCleanupRef.current = null
     scribe.disconnect()
     stopMedia()
     audioRef.current?.pause()
 
-    setCompletion({
-      score: 88,
-      questionNumber: questionIndex,
-      strengths: [
-        'Explained architecture decisions clearly',
-        'Connected resume projects to real trade-offs',
-      ],
-      nextStep: 'Try explaining how you would catch quality regressions after launch.',
-    })
+    setIsFinishing(true)
+    setErrorMessage(null)
+
+    try {
+      const { data } = await axios.post<{
+        report: Omit<CompletionReport, 'creditsCharged' | 'creditsBalance'>
+        creditsCharged: number
+        creditsBalance: number | null
+      }>('/api/interviews/complete', {
+        interviewId: setup?.interviewId ?? null,
+        resumeId: setup?.resumeId ?? null,
+        targetRole,
+        interviewType: setup?.interviewType,
+        jobDescription: setup?.jobDescription,
+        durationSeconds: elapsedSeconds,
+        totalQuestions: interviewMode === 'questions' ? totalQuestions : questionIndex,
+        turns: turns.map((t) => ({ speaker: t.speaker, text: t.text })),
+      })
+
+      setCompletion({
+        ...data.report,
+        creditsCharged: data.creditsCharged,
+        creditsBalance: data.creditsBalance,
+      })
+      clearSession()
+
+      void queryClient.invalidateQueries({ queryKey: USER_INTERVIEWS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: DASHBOARD_INSIGHTS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: ['user'] })
+    } catch (error) {
+      const msg =
+        error instanceof AxiosError
+          ? (error.response?.data as { error?: string } | undefined)?.error ?? error.message
+          : 'Unable to save interview report'
+      setErrorMessage(msg)
+      setCompletion({
+        overallScore: 0,
+        strengths: ['Completed live interview session.'],
+        areasOfImprovement: ['Report generation failed—please check your connection and retry.'],
+        topicSummary: msg,
+        correctAnswersCount: 0,
+        totalQuestions,
+        creditsCharged: 0,
+        creditsBalance: null,
+      })
+    } finally {
+      setIsFinishing(false)
+    }
   }
 
   const isWaveActive =
-    hasJoined && !isPaused && (isSpeaking || Boolean(partialText) || Boolean(committedText))
+    hasJoined &&
+    !isPaused &&
+    micEnabled &&
+    (isSpeaking || Boolean(partialText) || Boolean(committedText))
 
   return (
-    <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-      {/* Unified Light-Gray Interview Stage */}
+    <div className="mx-auto grid w-full max-w-7xl grid-cols-1 gap-5 lg:grid-cols-12">
+    
       <section className="relative flex min-h-[580px] flex-col justify-between overflow-hidden rounded-3xl border border-neutral-200 bg-neutral-100 p-4 sm:p-6 lg:col-span-8">
-        {/* Top Minimal Status Bar */}
+   
         <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-neutral-200 bg-white/90 px-4 py-2.5 backdrop-blur-md">
           <div className="flex items-center gap-2.5 font-mono text-xs tabular-nums text-neutral-800">
             <span
@@ -324,34 +623,46 @@ export function LiveInterviewRoom() {
               }`}
             />
             <span>{hasJoined ? (isPaused ? 'Paused' : 'Recording') : 'Ready'}</span>
-            <span className="text-neutral-500">{formatTimer(elapsedSeconds)}</span>
+            <span className="text-neutral-500">
+              {interviewMode === 'duration'
+                ? `${formatTimer(elapsedSeconds)} / ${formatTimer(durationMinutes * 60)}`
+                : formatTimer(elapsedSeconds)}
+            </span>
           </div>
 
           <div className="flex items-center gap-3">
             <span className="font-mono text-xs tabular-nums text-neutral-700">
-              Q{questionIndex}/{TOTAL_QUESTIONS}
+              {interviewMode === 'questions' ? `Q${questionIndex}/${totalQuestions}` : `Q${questionIndex}`}
             </span>
-            <div className="hidden items-center gap-1 sm:flex">
-              {Array.from({ length: TOTAL_QUESTIONS }).map((_, idx) => (
-                <span
-                  key={idx}
-                  className={`h-1.5 w-4 rounded-full transition-colors ${
-                    idx < questionIndex ? 'bg-brand' : 'bg-neutral-300'
-                  }`}
-                />
-              ))}
-            </div>
-            {hasJoined && !completion && (
+            {interviewMode === 'questions' && (
+              <div className="hidden items-center gap-1 sm:flex">
+                {Array.from({ length: totalQuestions }).map((_, idx) => (
+                  <span
+                    key={idx}
+                    className={`h-1.5 w-4 rounded-full transition-colors ${
+                      idx < questionIndex ? 'bg-brand' : 'bg-neutral-300'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
+            {hasJoined && !completion && !isFinishing && (
               <button
                 type="button"
-                onClick={() => setIsPaused((p) => !p)}
+                onClick={handleTogglePause}
                 aria-label={isPaused ? 'Resume interview' : 'Pause interview'}
-                className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-neutral-200 bg-neutral-50 text-neutral-700 transition-colors hover:bg-neutral-100"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-neutral-200 bg-neutral-50 px-3 font-mono text-xs text-neutral-700 transition-colors hover:bg-neutral-100"
               >
                 {isPaused ? (
-                  <IconPlayerPlay aria-hidden="true" className="size-4" />
+                  <>
+                    <IconPlayerPlay aria-hidden="true" className="size-3.5" />
+                    Resume
+                  </>
                 ) : (
-                  <IconPlayerPause aria-hidden="true" className="size-4" />
+                  <>
+                    <IconPlayerPause aria-hidden="true" className="size-3.5" />
+                    Pause
+                  </>
                 )}
               </button>
             )}
@@ -435,71 +746,149 @@ export function LiveInterviewRoom() {
           )}
         </div>
 
-        {/* Completion Score Card Overlay */}
+        {/* Fullscreen Completion Report Modal */}
         <AnimatePresence>
-          {completion && (
-            <motion.aside
-              initial={{ opacity: 0, x: 16, scale: 0.96 }}
-              animate={{ opacity: 1, x: 0, scale: 1 }}
-              exit={{ opacity: 0, x: 16, scale: 0.96 }}
-              className="relative z-30 mb-4 self-end rounded-3xl border border-neutral-200 bg-white/95 p-5 text-neutral-900 shadow-2xl backdrop-blur-xl sm:absolute sm:right-6 sm:top-20 sm:mb-0 sm:w-80"
+          {(isFinishing || completion) && (
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Interview evaluation report"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/50 p-4 backdrop-blur-sm sm:p-6"
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-1 font-mono text-[10px] font-semibold text-emerald-800">
-                  <span className="size-1.5 rounded-full bg-emerald-600" />
-                  INTERVIEW COMPLETE
-                </span>
-                <button
-                  type="button"
-                  onClick={() => router.push('/dashboard/interviews')}
-                  aria-label="Close summary"
-                  className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
-                >
-                  <IconX aria-hidden="true" className="size-3.5" />
-                </button>
-              </div>
-
-              <div className="mt-4 flex items-center gap-4">
-                <div className="relative flex size-20 shrink-0 items-center justify-center rounded-full border-4 border-brand/20">
-                  <div className="text-center">
-                    <p className="font-display text-2xl font-bold tabular-nums text-neutral-900">
-                      {completion.score}
+              <motion.div
+                initial={{ opacity: 0, scale: 0.97, y: 10 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.97, y: 10 }}
+                className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-3xl border border-neutral-200 bg-white p-6 text-neutral-900 shadow-2xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:p-8"
+              >
+                {isFinishing ? (
+                  <div className="flex min-h-[360px] flex-col items-center justify-center text-center">
+                    <div className="flex size-14 items-center justify-center rounded-2xl bg-brand/10 text-brand">
+                      <IconLoader2 aria-hidden="true" className="size-7 animate-spin" />
+                    </div>
+                    <h2 className="mt-5 font-display text-2xl font-semibold text-neutral-900">
+                      Evaluating your interview...
+                    </h2>
+                    <p className="mt-2 max-w-md font-mono text-xs leading-6 text-neutral-600">
+                      Ace is reviewing your transcript against {targetRole}, calculating your score, and saving this session to My Interviews and Transcriptions.
                     </p>
-                    <p className="font-mono text-[10px] text-neutral-500">/100</p>
                   </div>
-                </div>
-                <div>
-                  <p className="font-display text-base font-semibold text-neutral-900">
-                    Your answer score
-                  </p>
-                  <p className="font-mono text-xs text-neutral-600">
-                    {targetRole} · Question {completion.questionNumber}
-                  </p>
-                  <span className="mt-1.5 inline-block rounded-full bg-emerald-100 px-2.5 py-0.5 font-mono text-[11px] font-medium text-emerald-800">
-                    Strong answer
-                  </span>
-                </div>
-              </div>
+                ) : completion ? (
+                  <div className="space-y-6">
+                    <div className="flex flex-wrap items-start justify-between gap-4 border-b border-neutral-200 pb-5">
+                      <div>
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 font-mono text-[11px] font-semibold text-emerald-800">
+                          <span className="size-1.5 rounded-full bg-emerald-600" />
+                          INTERVIEW COMPLETE
+                        </span>
+                        <h2 className="mt-3 font-display text-2xl font-semibold text-neutral-900 sm:text-3xl">
+                          {targetRole} Evaluation
+                        </h2>
+                        <p className="mt-1 font-mono text-xs text-neutral-600">
+                          Duration: {formatTimer(elapsedSeconds)} · Questions: {questionIndex}/{completion.totalQuestions}
+                          {completion.creditsCharged > 0
+                            ? ` · ${completion.creditsCharged} credits used`
+                            : ''}
+                          {completion.creditsBalance !== null
+                            ? ` (${completion.creditsBalance} left)`
+                            : ''}
+                        </p>
+                      </div>
 
-              <ul className="mt-4 space-y-1.5 border-t border-neutral-200/80 pt-3">
-                {completion.strengths.map((item) => (
-                  <li key={item} className="flex items-start gap-2 font-mono text-xs text-neutral-800">
-                    <IconCheck aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-emerald-600" />
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
+                      <button
+                        type="button"
+                        onClick={() => router.push('/dashboard/interviews')}
+                        aria-label="Back to My Interviews"
+                        className="flex size-9 cursor-pointer items-center justify-center rounded-full border border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100"
+                      >
+                        <IconX aria-hidden="true" className="size-4" />
+                      </button>
+                    </div>
 
-              <div className="mt-3 rounded-2xl border-l-2 border-brand bg-brand/10 px-3 py-2.5">
-                <p className="flex items-center gap-1 font-mono text-[10px] font-semibold text-brand">
-                  <IconSparkles aria-hidden="true" className="size-3" />
-                  NEXT STEP
-                </p>
-                <p className="mt-1 font-mono text-xs leading-5 text-neutral-800">
-                  {completion.nextStep}
-                </p>
-              </div>
-            </motion.aside>
+                    <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
+                      <div className="flex flex-col items-center justify-center rounded-2xl border border-neutral-200 bg-neutral-50 p-6 text-center md:col-span-4">
+                        <div className="flex size-28 items-center justify-center rounded-full border-4 border-brand/25 bg-white">
+                          <div>
+                            <p className="font-display text-4xl font-bold tabular-nums text-neutral-900">
+                              {completion.overallScore}
+                            </p>
+                            <p className="font-mono text-xs text-neutral-500">/ 100</p>
+                          </div>
+                        </div>
+                        <p className="mt-4 font-display text-base font-semibold text-neutral-900">
+                          Overall Score
+                        </p>
+                        <p className="mt-1 font-mono text-xs text-neutral-600">
+                          {completion.correctAnswersCount} strong technical responses
+                        </p>
+                      </div>
+
+                      <div className="rounded-2xl border border-neutral-200 bg-neutral-50/70 p-5 md:col-span-8">
+                        <p className="flex items-center gap-1.5 font-mono text-xs font-semibold text-brand">
+                          <IconSparkles aria-hidden="true" className="size-4" />
+                          SESSION SUMMARY
+                        </p>
+                        <p className="mt-2 font-mono text-xs leading-6 text-neutral-800 sm:text-sm">
+                          {completion.topicSummary}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                      <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-5">
+                        <h3 className="font-display text-sm font-semibold text-emerald-950">
+                          Strengths
+                        </h3>
+                        <ul className="mt-3 space-y-2">
+                          {completion.strengths.map((item) => (
+                            <li key={item} className="flex items-start gap-2 font-mono text-xs leading-5 text-neutral-800">
+                              <IconCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-emerald-600" />
+                              <span>{item}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="rounded-2xl border border-amber-200/80 bg-amber-50/40 p-5">
+                        <h3 className="font-display text-sm font-semibold text-amber-950">
+                          Areas to Improve
+                        </h3>
+                        <ul className="mt-3 space-y-2">
+                          {completion.areasOfImprovement.map((item) => (
+                            <li key={item} className="flex items-start gap-2 font-mono text-xs leading-5 text-neutral-800">
+                              <IconAlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-amber-600" />
+                              <span>{item}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-3 border-t border-neutral-200 pt-5">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => router.push('/dashboard/transcriptions')}
+                      >
+                        View transcriptions
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        onClick={() => router.push('/dashboard/interviews')}
+                      >
+                        Back to My Interviews
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+              </motion.div>
+            </motion.div>
           )}
         </AnimatePresence>
 
@@ -509,7 +898,7 @@ export function LiveInterviewRoom() {
             <div className="inline-flex items-center gap-3 rounded-full border border-neutral-200 bg-white/95 px-3 py-2 shadow-sm backdrop-blur-md">
               <button
                 type="button"
-                onClick={toggleMic}
+                onClick={handleToggleMic}
                 aria-label={micEnabled ? 'Mute microphone' : 'Unmute microphone'}
                 className={`flex size-10 cursor-pointer items-center justify-center rounded-full border transition-colors ${
                   micEnabled
@@ -562,11 +951,12 @@ export function LiveInterviewRoom() {
 
               <button
                 type="button"
-                onClick={handleEndInterview}
-                aria-label="Stop interview"
-                className="flex size-10 cursor-pointer items-center justify-center rounded-full bg-red-500 text-white transition-colors hover:bg-red-600"
+                onClick={() => void handleEndInterview()}
+                aria-label="End interview"
+                className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full bg-red-500 px-3.5 font-mono text-xs font-medium text-white transition-colors hover:bg-red-600"
               >
-                <IconPlayerStop aria-hidden="true" className="size-4" />
+                <IconPhoneOff aria-hidden="true" className="size-4" />
+                End
               </button>
             </div>
           )}

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { GoogleGenerativeAIEmbeddings } from '@langchain/google-genai'
+import { embedQueryWithFallback } from '@/agent/llm'
 import { getCachedJson, setCachedJson } from '@/lib/cache'
 import { prisma } from '@/lib/db'
 
@@ -31,18 +31,7 @@ export async function retrieveRelevantChunks(
   const cached = await getCachedJson<RetrievedChunkRow[]>(cacheKey)
   if (cached) return cached
 
-  const apiKey = process.env.GEMINI_API_KEY
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY environment variable is not set')
-  }
-
-  const embeddings = new GoogleGenerativeAIEmbeddings({
-    apiKey,
-    model: 'gemini-embedding-2',
-    outputDimensionality: 768,
-  })
-
-  const queryVector = await embeddings.embedQuery(queryText)
+  const queryVector = await embedQueryWithFallback(queryText)
   const vectorLiteral = `[${queryVector.join(',')}]`
 
   const rows = await prisma.$queryRaw<RetrievedChunkRow[]>`

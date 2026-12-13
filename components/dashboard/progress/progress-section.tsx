@@ -1,6 +1,6 @@
 'use client'
 
-import { IconArrowUpRight, IconChartBar, IconTargetArrow } from '@tabler/icons-react'
+import { IconArrowUpRight, IconChartBar, IconMessageCheck, IconTargetArrow } from '@tabler/icons-react'
 import { ScoreTrendChart, TopicBarChart } from '@/components/dashboard/charts/score-charts'
 import { InlineIcon } from '@/components/ui/inline-icon'
 import { useDashboardInsights } from '@/hooks/use-dashboard'
@@ -75,7 +75,12 @@ export function ProgressSection() {
         </section>
 
         <section className="rounded-3xl border border-neutral-200 bg-white p-5 sm:p-6">
-          <span className="font-mono text-xs text-neutral-600">Questions answered</span>
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-xs text-neutral-600">Questions answered</span>
+            <InlineIcon color="var(--brand-primary)" className="mx-0 size-7 rounded-lg">
+              <IconMessageCheck aria-hidden="true" className="size-4" />
+            </InlineIcon>
+          </div>
           <p className="mt-3 font-display text-3xl font-semibold tabular-nums text-neutral-900">
             {summary?.totalQuestions ?? 0}
           </p>

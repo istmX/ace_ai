@@ -119,7 +119,7 @@ export async function GET() {
         date: i.createdAt.toISOString(),
         turns: i.turns.map((t) => ({
           id: t.id,
-          speaker: t.speaker === Speaker.AI ? ('Ace (Sarah)' as const) : ('You' as const),
+          speaker: t.speaker === Speaker.AI ? ('Ace' as const) : ('You' as const),
           text: t.transcript,
           feedback: t.turnFeedback ?? undefined,
           isCorrect: t.isCorrect,

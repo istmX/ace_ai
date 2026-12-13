@@ -1,9 +1,8 @@
 import { Document } from '@langchain/core/documents'
-import { GoogleGenerativeAIEmbeddings } from '@langchain/google-genai'
 import { RecursiveCharacterTextSplitter } from '@langchain/textsplitters'
 import { PDFParse } from 'pdf-parse'
 import { z } from 'zod'
-import { createStructuredModel } from '@/agent/llm'
+import { createStructuredModel, embedDocumentsWithFallback } from '@/agent/llm'
 import { RESUME_EXTRACTION_SYSTEM_PROMPT } from '@/agent/prompts'
 import type { ExtractedResumeData } from '@/components/dashboard/practice/extracted-resume-view'
 
@@ -75,11 +74,6 @@ async function loadPdfDocuments(pdfBlob: Blob): Promise<Document[]> {
  * in parallel with structured resume extraction (Groq primary, Gemini fallback).
  */
 export async function processResumePdf(pdfBlob: Blob): Promise<ProcessedResumeResult> {
-  const geminiApiKey = process.env.GEMINI_API_KEY
-  if (!geminiApiKey) {
-    throw new Error('GEMINI_API_KEY environment variable is not set')
-  }
-
   const rawDocs = await loadPdfDocuments(pdfBlob)
   const rawText = rawDocs.map((doc) => doc.pageContent).join('\n\n').trim()
 
@@ -92,12 +86,6 @@ export async function processResumePdf(pdfBlob: Blob): Promise<ProcessedResumeRe
     chars: rawText.length,
   })
 
-  const embeddings = new GoogleGenerativeAIEmbeddings({
-    apiKey: geminiApiKey,
-    model: 'gemini-embedding-2',
-    outputDimensionality: 768,
-  })
-
   const extractor = createStructuredModel(extractedResumeSchema, {
     temperature: 0,
   })
@@ -107,7 +95,7 @@ export async function processResumePdf(pdfBlob: Blob): Promise<ProcessedResumeRe
       const docs = await splitter.splitDocuments(rawDocs)
       if (docs.length === 0) return []
 
-      const vectors = await embeddings.embedDocuments(
+      const vectors = await embedDocumentsWithFallback(
         docs.map((doc) => doc.pageContent),
       )
 
