@@ -2,6 +2,8 @@ import { auth } from '@clerk/nextjs/server'
 import { AIMessage, HumanMessage, SystemMessage } from '@langchain/core/messages'
 import { streamChatWithFallback } from '@/agent/llm'
 import {
+  INTERVIEW_QUESTION_BASED_HINGLISH_SYSTEM_PROMPT,
+  INTERVIEW_QUESTION_BASED_SYSTEM_PROMPT,
   INTERVIEW_QUESTION_HINGLISH_SYSTEM_PROMPT,
   INTERVIEW_QUESTION_SYSTEM_PROMPT,
 } from '@/agent/prompts'
@@ -26,19 +28,27 @@ function buildPrioritizedTopics(
   rawTopics: string[],
   targetRole?: string,
   jobDescription?: string,
+  interviewMode: 'duration' | 'questions' = 'duration',
 ): string[] {
   const roleText = `${targetRole ?? ''} ${jobDescription ?? ''}`.toLowerCase()
   const keywords = roleText
     .split(/[^a-z0-9+#.]+/)
     .filter((w) => w.length >= 3)
 
-  const scored = rawTopics.map((topic, index) => {
+  // In question-based mode, focus strictly on projects, experience, and technical skills (skip education trivia)
+  const scopedTopics =
+    interviewMode === 'questions'
+      ? rawTopics.filter((t) => !t.startsWith('Education:'))
+      : rawTopics
+
+  const scored = scopedTopics.map((topic, index) => {
     const lower = topic.toLowerCase()
     let hits = 0
     for (const kw of keywords) {
       if (lower.includes(kw)) hits += 1
     }
-    return { topic, hits, index }
+    const projectBoost = interviewMode === 'questions' && topic.startsWith('Project:') ? 1 : 0
+    return { topic, hits: hits + projectBoost, index }
   })
 
   scored.sort((a, b) => b.hits - a.hits || a.index - b.index)
@@ -117,15 +127,20 @@ export async function POST(request: Request) {
 
     const history = body?.history ?? []
     const turnCount = Math.floor(history.length / 2)
+    const interviewMode = body?.interviewMode === 'questions' ? 'questions' : 'duration'
     const totalQuestions = Math.max(1, Math.min(20, body?.questionCount ?? DEFAULT_QUESTION_COUNT))
     const durationMinutes = Math.max(1, Math.min(60, body?.durationMinutes ?? DEFAULT_DURATION_MINUTES))
     const language: InterviewLanguage = body?.language === 'hinglish' ? 'hinglish' : 'english'
-    const maxTurnsPerTopic = totalQuestions <= 5 ? 1 : 2
+    const maxTurnsPerTopic = interviewMode === 'questions' ? 1 : totalQuestions <= 5 ? 1 : 2
 
     const systemPrompt =
-      language === 'hinglish'
-        ? INTERVIEW_QUESTION_HINGLISH_SYSTEM_PROMPT
-        : INTERVIEW_QUESTION_SYSTEM_PROMPT
+      interviewMode === 'questions'
+        ? language === 'hinglish'
+          ? INTERVIEW_QUESTION_BASED_HINGLISH_SYSTEM_PROMPT
+          : INTERVIEW_QUESTION_BASED_SYSTEM_PROMPT
+        : language === 'hinglish'
+          ? INTERVIEW_QUESTION_HINGLISH_SYSTEM_PROMPT
+          : INTERVIEW_QUESTION_SYSTEM_PROMPT
 
     let promptMessages: Array<SystemMessage | HumanMessage | AIMessage>
 
@@ -172,7 +187,12 @@ export async function POST(request: Request) {
           message ?? '',
         )
       const rawTopics = body?.resumeId ? await getResumeTopics(body.resumeId).catch(() => []) : []
-      const topics = buildPrioritizedTopics(rawTopics, body?.targetRole, body?.jobDescription)
+      const topics = buildPrioritizedTopics(
+        rawTopics,
+        body?.targetRole,
+        body?.jobDescription,
+        interviewMode,
+      )
 
       // Rotate topics strictly so Ace covers the role, JD, and full resume; advance immediately if candidate is unsure
       const baseTopicIndex =
@@ -188,8 +208,9 @@ export async function POST(request: Request) {
 
       // On topic pivot, retrieve chunks for the NEW topic rather than the old answer
       const retrievalQuery = shouldPivot && activeTopic ? activeTopic : `${body?.targetRole ?? ''} ${message}`
+      const chunkLimit = interviewMode === 'questions' ? 1 : 2
       const resumeChunks = body?.resumeId
-        ? await retrieveRelevantChunks(body.resumeId, retrievalQuery, 2).catch(() => [])
+        ? await retrieveRelevantChunks(body.resumeId, retrievalQuery, chunkLimit).catch(() => [])
         : []
 
       const sessionBrief = [
@@ -241,7 +262,10 @@ export async function POST(request: Request) {
       ]
     }
 
-    const tokenStream = streamChatWithFallback(promptMessages, { temperature: 0.35 })
+    const tokenStream = streamChatWithFallback(promptMessages, {
+      temperature: 0.35,
+      groqModel: interviewMode === 'questions' ? 'openai/gpt-oss-20b' : undefined,
+    })
 
     const encoder = new TextEncoder()
     const readable = new ReadableStream<Uint8Array>({
