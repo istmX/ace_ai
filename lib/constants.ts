@@ -23,7 +23,7 @@ export type InterviewMode = (typeof INTERVIEW_MODES)[number]['id']
 export const QUESTION_COUNTS = [3, 5, 8, 10, 12] as const
 export const DURATION_OPTIONS = [2, 5, 10, 15, 20] as const
 
-export const SILENCE_AUTO_SEND_MS = 3000
+export const SILENCE_AUTO_SEND_MS = 2000
 export const SARAH_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'
 export const WAVE_BARS = [14, 22, 16, 28, 18, 26, 12, 24, 18, 14] as const
 

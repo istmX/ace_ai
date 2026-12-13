@@ -173,7 +173,7 @@ export async function POST(request: Request) {
         `Session: ${totalQuestions} questions, ${durationMinutes} minutes`,
         body?.jobDescription ? `Job Description:\n${body.jobDescription.slice(0, 800)}` : '',
         firstChunkText ? `Resume Top Section / First Chunk:\n${firstChunkText}` : '',
-        `Instruction: Start the interview warmly like a real human—greet the candidate using their actual name from the resume snippet (do NOT invent a name if missing), mention the ${body?.targetRole || 'Software Engineer'} role, and invite them to introduce themselves and share a quick overview of their background first.`,
+        `Instruction: Welcome the candidate warmly by their actual name from the resume snippet (do NOT invent a name if missing, and NEVER say "Thanks for applying" since this is a practice interview). Mention the ${body?.targetRole || 'Software Engineer'} role and invite them to introduce themselves and share a quick overview of their background first.`,
       ]
         .filter(Boolean)
         .join('\n\n')
@@ -225,8 +225,12 @@ export async function POST(request: Request) {
         .filter(Boolean)
         .join('\n')
 
-      const pacingLine =
-        interviewMode === 'questions'
+      const isFinalQuestionComplete =
+        interviewMode === 'questions' && turnCount >= totalQuestions
+
+      const pacingLine = isFinalQuestionComplete
+        ? `CLOSING TURN: All ${totalQuestions} questions are complete. Thank the candidate warmly in 1-2 short sentences, highlight one genuine strength from their session, and wrap up WITHOUT asking another question.`
+        : interviewMode === 'questions'
           ? `Current Turn: Question ${Math.min(turnCount + 1, totalQuestions)} of ${totalQuestions}`
           : `Current Turn: ${turnCount + 1} (${durationMinutes}-min session)`
 
