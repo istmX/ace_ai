@@ -35,8 +35,15 @@ function pickSystemPrompt(mode: 'duration' | 'questions', language: 'english' | 
     : INTERVIEW_QUESTION_SYSTEM_PROMPT
 }
 
+export type DetailedEvalResult = EvalCheckResult & {
+  questionAsked?: string
+  candidateInput?: string
+  expectedBehavior?: string
+  actualBehavior?: string
+}
+
 async function run() {
-  const results: EvalCheckResult[] = []
+  const results: DetailedEvalResult[] = []
 
   console.info('Running Ace AI Interview Evals...\n')
 
@@ -53,6 +60,9 @@ async function run() {
       turnContext: testCase.turnContext,
       input: testCase.candidateInput,
     })
+
+    const lastQuestion =
+      testCase.history.filter((h) => h.role === 'assistant').slice(-1)[0]?.content ?? '(Opening)'
 
     let output = ''
     try {
@@ -71,11 +81,22 @@ async function run() {
         latencyMs: Date.now() - start,
         failures: [err instanceof Error ? err.message : 'LLM call failed'],
         outputPreview: '',
+        questionAsked: lastQuestion,
+        candidateInput: testCase.candidateInput,
+        expectedBehavior: `Role=${testCase.targetRole}, Mode=${testCase.mode}, Lang=${testCase.language}`,
+        actualBehavior: 'Error',
       })
       continue
     }
 
-    results.push(scoreInterviewTurnOutput(testCase, output, Date.now() - start))
+    const scored = scoreInterviewTurnOutput(testCase, output, Date.now() - start)
+    results.push({
+      ...scored,
+      questionAsked: lastQuestion,
+      candidateInput: testCase.candidateInput,
+      expectedBehavior: `<= ${testCase.expectations.maxSentences} sentences, <= ${testCase.expectations.maxQuestionMarks} '?', Role=${testCase.targetRole}, Lang=${testCase.language}`,
+      actualBehavior: scored.outputPreview,
+    })
   }
 
   for (const reportCase of REPORT_EVAL_CASES) {
@@ -102,7 +123,11 @@ async function run() {
         failures: inRange
           ? []
           : [`Score ${report.overallScore} outside expected range [${minScore}, ${maxScore}]`],
-        outputPreview: `score=${report.overallScore}/100 | ${report.topicSummary.slice(0, 90)}`,
+        outputPreview: `score=${report.overallScore}/100 | ${report.topicSummary}`,
+        questionAsked: reportCase.transcript.split('\n')[0],
+        candidateInput: reportCase.transcript.split('\n').filter((l) => l.startsWith('You:')).join(' | '),
+        expectedBehavior: `Overall score in [${minScore}, ${maxScore}]`,
+        actualBehavior: `score=${report.overallScore}/100, strengths=${report.strengths.length}, improvements=${report.areasOfImprovement.length}`,
       })
     } catch (err) {
       results.push({
@@ -216,8 +241,12 @@ async function run() {
     console.info(
       `[${r.passed ? 'PASS' : 'FAIL'}] ${r.id} (${r.score}/100, ${r.latencyMs}ms): ${r.name}`,
     )
-    if (r.outputPreview) console.info(`   Output: ${r.outputPreview}`)
-    if (r.failures.length > 0) console.info(`   Issues: ${r.failures.join('; ')}`)
+    if (r.questionAsked) console.info(`   Question Asked : ${r.questionAsked}`)
+    if (r.candidateInput) console.info(`   Candidate Input: ${r.candidateInput}`)
+    if (r.expectedBehavior) console.info(`   Expected       : ${r.expectedBehavior}`)
+    if (r.outputPreview) console.info(`   AI Output      : ${r.outputPreview}`)
+    if (r.failures.length > 0) console.info(`   Issues         : ${r.failures.join('; ')}`)
+    console.info('')
   }
 
   const passedCount = results.filter((r) => r.passed).length

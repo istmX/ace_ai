@@ -103,6 +103,6 @@ export function scoreInterviewTurnOutput(
     score: finalScore,
     latencyMs,
     failures,
-    outputPreview: trimmed.slice(0, 140),
+    outputPreview: trimmed,
   }
 }
