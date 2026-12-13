@@ -195,9 +195,10 @@ export async function POST(request: Request) {
       const sessionBrief = [
         `Target Role: ${body?.targetRole || 'Software Engineer'}`,
         `Interview Type: ${body?.interviewType || 'Technical'}`,
+        'Stage: Introduction is COMPLETE. Do NOT greet again or ask for another introduction.',
         body?.interviewMode === 'questions'
-          ? `Pacing: Question-based (${Math.min(turnCount + 1, totalQuestions)} of ${totalQuestions})`
-          : `Pacing: Duration-based (${durationMinutes}-min session, cover as many relevant questions as fit naturally)`,
+          ? `Pacing: Question-based (${Math.min(turnCount + 1, totalQuestions)} of ${totalQuestions}) — ask a substantive, role-relevant technical evaluation question about their actual work, architecture trade-offs, or job requirements.`
+          : `Pacing: Duration-based (${durationMinutes}-min session, cover as many relevant technical evaluation questions as fit naturally)`,
         body?.jobDescription ? `Job Description:\n${body.jobDescription.slice(0, 1200)}` : '',
       ]
         .filter(Boolean)

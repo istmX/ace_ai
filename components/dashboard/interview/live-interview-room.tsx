@@ -90,6 +90,7 @@ export function LiveInterviewRoom() {
   const isPausedRef = useRef(false)
   const hinglishCleanupRef = useRef<(() => void) | null>(null)
   const openingPromiseRef = useRef<Promise<string> | null>(null)
+  const turnsRef = useRef<RoomTurn[]>([])
 
   const targetRole = setup?.targetRole ?? 'Software Engineer'
   const interviewMode = setup?.interviewMode ?? 'duration'
@@ -119,6 +120,10 @@ export function LiveInterviewRoom() {
   useEffect(() => {
     isPausedRef.current = isPaused
   }, [isPaused])
+
+  useEffect(() => {
+    turnsRef.current = turns
+  }, [turns])
 
   useEffect(() => {
     if (!hasJoined || isPaused || isFinishing || completion) return
@@ -303,12 +308,18 @@ export function LiveInterviewRoom() {
     setErrorMessage(null)
 
     const userTurnId = `u-${Date.now()}`
-    const historyForApi = turns.map((t) => ({
+    const currentTurns = turnsRef.current
+    const historyForApi = currentTurns.map((t) => ({
       role: t.speaker === 'Ace' ? ('assistant' as const) : ('user' as const),
       content: t.text,
     }))
 
-    setTurns((prev) => [...prev, { id: userTurnId, speaker: 'You', text: clean }])
+    const withUserTurn: RoomTurn[] = [
+      ...currentTurns,
+      { id: userTurnId, speaker: 'You', text: clean },
+    ]
+    turnsRef.current = withUserTurn
+    setTurns(withUserTurn)
 
     try {
       const response = await fetch('/api/interviews/live', {
@@ -347,10 +358,12 @@ export function LiveInterviewRoom() {
       const finalReply = reply.trim()
       setStreamingReply('')
       if (finalReply) {
-        setTurns((prev) => [
-          ...prev,
+        const withAiTurn: RoomTurn[] = [
+          ...turnsRef.current,
           { id: `a-${Date.now()}`, speaker: 'Ace', text: finalReply },
-        ])
+        ]
+        turnsRef.current = withAiTurn
+        setTurns(withAiTurn)
         setQuestionIndex((q) =>
           interviewMode === 'questions' ? Math.min(totalQuestions, q + 1) : q + 1,
         )
@@ -377,7 +390,9 @@ export function LiveInterviewRoom() {
         : ''
 
       if (finalReply) {
-        setTurns([{ id: 'q-1', speaker: 'Ace', text: finalReply }])
+        const openingTurn: RoomTurn[] = [{ id: 'q-1', speaker: 'Ace', text: finalReply }]
+        turnsRef.current = openingTurn
+        setTurns(openingTurn)
         await speakAce(finalReply)
       }
     } catch (error) {
