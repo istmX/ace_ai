@@ -23,6 +23,7 @@ import {
   IconX,
 } from '@tabler/icons-react'
 import { Button } from '@/components/ui/button'
+import { ShimmerText } from '@/components/ui/shimmer-text'
 import {
   DASHBOARD_INSIGHTS_QUERY_KEY,
   USER_INTERVIEWS_QUERY_KEY,
@@ -91,6 +92,8 @@ export function LiveInterviewRoom() {
   const hinglishCleanupRef = useRef<(() => void) | null>(null)
   const openingPromiseRef = useRef<Promise<string> | null>(null)
   const turnsRef = useRef<RoomTurn[]>([])
+  const turnSeqRef = useRef(0)
+  const questionIndexRef = useRef(0)
 
   const targetRole = setup?.targetRole ?? 'Software Engineer'
   const interviewMode = setup?.interviewMode ?? 'duration'
@@ -101,7 +104,7 @@ export function LiveInterviewRoom() {
   const [hasJoined, setHasJoined] = useState(false)
   const [isPaused, setIsPaused] = useState(false)
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
-  const [questionIndex, setQuestionIndex] = useState(1)
+  const [questionIndex, setQuestionIndex] = useState(0)
   const [turns, setTurns] = useState<RoomTurn[]>([])
   const [partialText, setPartialText] = useState('')
   const [committedText, setCommittedText] = useState('')
@@ -307,7 +310,8 @@ export function LiveInterviewRoom() {
     setStreamingReply('')
     setErrorMessage(null)
 
-    const userTurnId = `u-${Date.now()}`
+    turnSeqRef.current += 1
+    const userTurnId = `u-${turnSeqRef.current}`
     const currentTurns = turnsRef.current
     const historyForApi = currentTurns.map((t) => ({
       role: t.speaker === 'Ace' ? ('assistant' as const) : ('user' as const),
@@ -358,16 +362,27 @@ export function LiveInterviewRoom() {
       const finalReply = reply.trim()
       setStreamingReply('')
       if (finalReply) {
+        turnSeqRef.current += 1
         const withAiTurn: RoomTurn[] = [
           ...turnsRef.current,
-          { id: `a-${Date.now()}`, speaker: 'Ace', text: finalReply },
+          { id: `a-${turnSeqRef.current}`, speaker: 'Ace', text: finalReply },
         ]
         turnsRef.current = withAiTurn
         setTurns(withAiTurn)
-        setQuestionIndex((q) =>
-          interviewMode === 'questions' ? Math.min(totalQuestions, q + 1) : q + 1,
-        )
+        const wasFinalQuestion =
+          interviewMode === 'questions' && questionIndexRef.current >= totalQuestions
+        if (!wasFinalQuestion) {
+          const nextQ =
+            interviewMode === 'questions'
+              ? Math.min(totalQuestions, questionIndexRef.current + 1)
+              : questionIndexRef.current + 1
+          questionIndexRef.current = nextQ
+          setQuestionIndex(nextQ)
+        }
         await speakAce(finalReply)
+        if (wasFinalQuestion) {
+          void handleEndInterview()
+        }
       }
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Streaming failed')
@@ -417,7 +432,7 @@ export function LiveInterviewRoom() {
     let chunks: BlobPart[] = []
     let recorder = new MediaRecorder(stream)
     let hasSpeech = false
-    let lastSpeechAt = Date.now()
+    let lastSpeechAt = 0
     let stopped = false
 
     const startNewSegment = () => {
@@ -632,7 +647,11 @@ export function LiveInterviewRoom() {
 
           <div className="flex items-center gap-3">
             <span className="font-mono text-xs tabular-nums text-neutral-700">
-              {interviewMode === 'questions' ? `Q${questionIndex}/${totalQuestions}` : `Q${questionIndex}`}
+              {questionIndex === 0
+                ? 'Intro'
+                : interviewMode === 'questions'
+                  ? `Q${questionIndex}/${totalQuestions}`
+                  : `Q${questionIndex}`}
             </span>
             {interviewMode === 'questions' && (
               <div className="hidden items-center gap-1 sm:flex">
@@ -688,7 +707,13 @@ export function LiveInterviewRoom() {
               Ace
             </p>
             <p className="mt-0.5 font-mono text-xs text-neutral-500">
-              {isStreamingAi ? 'Thinking...' : isSpeaking ? 'Speaking...' : 'Interviewer'}
+              {isStreamingAi ? (
+                <ShimmerText>Thinking...</ShimmerText>
+              ) : isSpeaking ? (
+                'Speaking...'
+              ) : (
+                'Interviewer'
+              )}
             </p>
           </div>
 
@@ -972,7 +997,7 @@ export function LiveInterviewRoom() {
             </h2>
             <p className="mt-0.5 font-mono text-xs text-neutral-500">
               {hasJoined
-                ? 'Auto-sends after 3s of silence'
+                ? 'Auto-sends after 2s of silence'
                 : 'Read Ace’s questions and type or speak your answers'}
             </p>
           </div>
@@ -999,6 +1024,15 @@ export function LiveInterviewRoom() {
                 {turn.text}
               </div>
             ))}
+
+            {isStreamingAi && !streamingReply && (
+              <div className="rounded-2xl border border-brand/20 bg-brand/[0.04] p-3 font-mono text-xs leading-5">
+                <span className="mb-0.5 block text-[10px] font-semibold text-brand">
+                  Ace
+                </span>
+                <ShimmerText>Thinking...</ShimmerText>
+              </div>
+            )}
 
             {streamingReply && (
               <div className="rounded-2xl border border-brand/20 bg-brand/[0.04] p-3 font-mono text-xs leading-5 text-neutral-900">

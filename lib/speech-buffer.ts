@@ -5,17 +5,29 @@ import {
   SPEECH_BUFFER_DEFAULTS,
 } from '@/lib/constants'
 
+const PHONETIC_TECH_REPLACEMENTS: Array<[RegExp, string]> = [
+  [/\b(zutsnatd|zutsand|zutstand)\b/gi, 'Zustand'],
+  [/\b(taiwlind|talwind)\b/gi, 'Tailwind'],
+  [/\b(shad\s*cn|shared\s*cn)\b/gi, 'shadcn'],
+  [/\bnext\s+js\b/gi, 'Next.js'],
+]
+
 export function stripFillerWords(text: string): string {
   const withoutDevanagari = text.replace(DEVANAGARI_AND_NON_LATIN_REGEX, ' ')
-  const withoutFillers = withoutDevanagari
+  let cleaned = withoutDevanagari
     .replace(FILLER_WORDS_REGEX, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(LEADING_DISCOURSE_FILLER_REGEX, '')
+    .replace(/\s+\blike\b[,.]*$/i, '')
     .replace(/^[,.\s-]+/, '')
     .trim()
 
-  return withoutFillers
+  for (const [pattern, replacement] of PHONETIC_TECH_REPLACEMENTS) {
+    cleaned = cleaned.replace(pattern, replacement)
+  }
+
+  return cleaned
 }
 
 export class SpeechChunkBuffer {
