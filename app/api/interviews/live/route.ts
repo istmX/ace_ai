@@ -1,11 +1,13 @@
 import { auth } from '@clerk/nextjs/server'
-import { AIMessage, HumanMessage, SystemMessage } from '@langchain/core/messages'
+import { AIMessage, HumanMessage } from '@langchain/core/messages'
 import { streamChatWithFallback } from '@/agent/llm'
 import {
   INTERVIEW_QUESTION_BASED_HINGLISH_SYSTEM_PROMPT,
   INTERVIEW_QUESTION_BASED_SYSTEM_PROMPT,
   INTERVIEW_QUESTION_HINGLISH_SYSTEM_PROMPT,
   INTERVIEW_QUESTION_SYSTEM_PROMPT,
+  liveInterviewPromptTemplate,
+  openingInterviewPromptTemplate,
 } from '@/agent/prompts'
 import { retrieveRelevantChunks } from '@/agent/interviewer/retriever'
 import type { ExtractedResumeData } from '@/components/dashboard/practice/extracted-resume-view'
@@ -142,7 +144,7 @@ export async function POST(request: Request) {
           ? INTERVIEW_QUESTION_HINGLISH_SYSTEM_PROMPT
           : INTERVIEW_QUESTION_SYSTEM_PROMPT
 
-    let promptMessages: Array<SystemMessage | HumanMessage | AIMessage>
+    let promptMessages
 
     if (isOpening) {
       let firstChunkText = ''
@@ -171,16 +173,15 @@ export async function POST(request: Request) {
         `Session: ${totalQuestions} questions, ${durationMinutes} minutes`,
         body?.jobDescription ? `Job Description:\n${body.jobDescription.slice(0, 800)}` : '',
         firstChunkText ? `Resume Top Section / First Chunk:\n${firstChunkText}` : '',
+        `Instruction: Start the interview warmly like a real human—greet the candidate using their actual name from the resume snippet (do NOT invent a name if missing), mention the ${body?.targetRole || 'Software Engineer'} role, and invite them to introduce themselves and share a quick overview of their background first.`,
       ]
         .filter(Boolean)
         .join('\n\n')
 
-      promptMessages = [
-        new SystemMessage(systemPrompt),
-        new HumanMessage(
-          `${openingContext}\n\nStart the interview warmly like a real human: greet the candidate using their actual name from the resume snippet (do NOT invent a name if missing), mention the ${body?.targetRole || 'Software Engineer'} role, and invite them to introduce themselves and share a quick overview of their background first before diving into technical questions.`,
-        ),
-      ]
+      promptMessages = await openingInterviewPromptTemplate.formatMessages({
+        systemPrompt,
+        openingContext,
+      })
     } else {
       const candidateUnsure =
         /\b(don'?t know|do not know|no idea|not sure|skip|haven'?t worked|never used|can'?t recall)\b/i.test(
@@ -213,27 +214,31 @@ export async function POST(request: Request) {
         ? await retrieveRelevantChunks(body.resumeId, retrievalQuery, chunkLimit).catch(() => [])
         : []
 
+      // Keep sessionBrief static across turns for 2-layer prefix prompt caching
       const sessionBrief = [
         `Target Role: ${body?.targetRole || 'Software Engineer'}`,
         `Interview Type: ${body?.interviewType || 'Technical'}`,
-        'Stage: Introduction is COMPLETE. Do NOT greet again or ask for another introduction.',
-        body?.interviewMode === 'questions'
-          ? `Pacing: Question-based (${Math.min(turnCount + 1, totalQuestions)} of ${totalQuestions}) — ask a substantive, role-relevant technical evaluation question about their actual work, architecture trade-offs, or job requirements.`
-          : `Pacing: Duration-based (${durationMinutes}-min session, cover as many relevant technical evaluation questions as fit naturally)`,
+        `Mode: ${interviewMode === 'questions' ? `Question-based (${totalQuestions} questions)` : `Duration-based (${durationMinutes} min)`}`,
+        'Stage: Introduction is COMPLETE after Turn 0. Do NOT re-greet or ask for another introduction.',
         body?.jobDescription ? `Job Description:\n${body.jobDescription.slice(0, 1200)}` : '',
       ]
         .filter(Boolean)
         .join('\n')
 
+      const pacingLine =
+        interviewMode === 'questions'
+          ? `Current Turn: Question ${Math.min(turnCount + 1, totalQuestions)} of ${totalQuestions}`
+          : `Current Turn: ${turnCount + 1} (${durationMinutes}-min session)`
+
       const empathyDirective = candidateUnsure
-        ? `EMPATHY & RESONANCE REQUIRED: The candidate just said they don't know or are unfamiliar with that topic. React warmly and humanly in 1 short sentence (reassure them it's completely okay), do NOT ask another question about that topic, and move smoothly to an approachable question on "${activeTopic ?? 'their core background'}".`
+        ? `EMPATHY & RESONANCE REQUIRED: The candidate just said they don't know or are unfamiliar with that topic. React warmly in 1 short sentence, do NOT ask another question about that topic, and move smoothly to "${activeTopic ?? 'their core background'}".`
         : ''
 
       const topicDirective = activeTopic
         ? `Topic Control:\n- Topics: ${topics.join(' | ')}\n- Current target topic: ${activeTopic}\n- ${
             shouldPivot
               ? `PIVOT NOW: Switch cleanly to "${activeTopic}". Do NOT ask more questions about the previous topic.`
-              : 'Acknowledge their answer briefly like a human, then ask ONE focused question aligned with the target role and current topic.'
+              : 'Acknowledge their answer briefly, then ask ONE focused question aligned with the target role and current topic.'
           }`
         : ''
 
@@ -242,7 +247,7 @@ export async function POST(request: Request) {
           ? `Retrieved resume context:\n${resumeChunks.map((c) => c.content).join('\n---\n')}`
           : ''
 
-      const dynamicContext = [sessionBrief, empathyDirective, topicDirective, resumeContext]
+      const turnContext = [pacingLine, empathyDirective, topicDirective, resumeContext]
         .filter(Boolean)
         .join('\n\n')
 
@@ -254,12 +259,13 @@ export async function POST(request: Request) {
             : new HumanMessage(item.content),
         )
 
-      promptMessages = [
-        new SystemMessage(systemPrompt),
-        new HumanMessage(`[Session & Resume Context]\n${dynamicContext}`),
-        ...historyMessages,
-        new HumanMessage(message!),
-      ]
+      promptMessages = await liveInterviewPromptTemplate.formatMessages({
+        systemPrompt,
+        sessionBrief,
+        history: historyMessages,
+        turnContext,
+        input: message!,
+      })
     }
 
     const tokenStream = streamChatWithFallback(promptMessages, {
